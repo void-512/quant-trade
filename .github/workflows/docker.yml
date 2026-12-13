@@ -80,6 +80,8 @@ jobs:
 
       - name: Create and push multi-arch manifest
         run: |
-          docker buildx imagetools create \
-            -t "ghcr.io/${{ github.repository }}:latest" \
-            $(printf 'ghcr.io/%s@sha256:%s ' "${{ github.repository }}" $(ls /tmp/digests))
+          sources=""
+          for d in /tmp/digests/*; do
+            sources="$sources ghcr.io/${{ github.repository }}@sha256:$(basename "$d")"
+          done
+          docker buildx imagetools create -t "ghcr.io/${{ github.repository }}:latest" $sources
