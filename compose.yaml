@@ -1,0 +1,9 @@
+services:
+  quant-trade:
+    image: ghcr.io/void-512/quant-trade:latest
+    container_name: quant-trade
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data.db:/app/data.db
