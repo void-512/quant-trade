@@ -494,6 +494,7 @@ def prepare_inference_panel(
     live_quotes: dict[str, float] | None = None,
     ohlcv_bars: pd.DataFrame | None = None,
     finra_df: pd.DataFrame | None = None,
+    target_date: date | None = None,
 ) -> pd.DataFrame:
     """Assemble rolling feature panel from warm_history + sample/live bars for model inference."""
     feat_cfg = load_feature_config()
@@ -566,6 +567,14 @@ def prepare_inference_panel(
             df_enr = warm.copy()
 
         df_enr = df_enr.sort_values(["symbol", "date"]).reset_index(drop=True)
+        anchor_dt = target_date or date.today()
+        max_dt = df_enr["date"].max()
+        if pd.notna(max_dt):
+            base_dt = max_dt.date() if hasattr(max_dt, "date") else date.fromisoformat(str(max_dt)[:10])
+            delta_days = (anchor_dt - base_dt).days
+            if delta_days != 0:
+                df_enr["date"] = (pd.to_datetime(df_enr["date"]) + pd.Timedelta(days=delta_days)).dt.date
+
         if live_quotes:
             max_dt = df_enr["date"].max()
             mask_latest = df_enr["date"] == max_dt

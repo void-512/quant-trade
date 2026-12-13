@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import json
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from sqlalchemy import delete, desc, select
@@ -117,8 +119,15 @@ class StrategyExecutor:
         q_syms = trad_uni[trad_uni["is_questrade_elig"].fillna(False)]["symbol"].astype(str).tolist()
         finra_df = await fetch_finra_short_vol(q_syms)
 
+        tz_name = await get_setting(session, "schedule_timezone", "America/New_York") or "America/New_York"
+        exec_date = datetime.now(ZoneInfo(tz_name)).date()
+
         def _score_sync() -> pd.DataFrame:
-            panel = prepare_inference_panel(live_quotes=live_prices or None, finra_df=finra_df)
+            panel = prepare_inference_panel(
+                live_quotes=live_prices or None,
+                finra_df=finra_df,
+                target_date=exec_date,
+            )
             return self._engine.score_panel(panel, latest_only=True)
 
         scores_df = await asyncio.to_thread(_score_sync)

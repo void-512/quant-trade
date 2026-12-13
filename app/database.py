@@ -4,6 +4,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timezone
 from typing import AsyncGenerator
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
     Boolean,
@@ -228,6 +229,7 @@ async def init_db() -> None:
             "auto_execute": "false",
             "min_adj_usd": "2.50",
             "rebalance_count": "0",
+            "startup_date": datetime.now(ZoneInfo("America/New_York")).date().isoformat(),
             "auth_session_secret": secrets.token_hex(32),
         }
 
