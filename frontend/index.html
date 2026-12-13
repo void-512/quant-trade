@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quant Trade — Equity Ranking &amp; Questrade Execution</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <!-- Password Login Gate -->
+  <div id="loginOverlay" class="login-overlay">
+    <div class="login-card">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>Quant Trade</h1>
+          <span class="brand-sub">16-Tranche Equity Ranking &amp; Questrade TFSA</span>
+        </div>
+      </div>
+      <form id="loginForm" class="login-form">
+        <div class="form-group">
+          <label for="loginPassword">Dashboard Password</label>
+          <input id="loginPassword" type="password" placeholder="Enter dashboard password" autocomplete="current-password" required />
+        </div>
+        <div id="loginError" class="login-error hidden"></div>
+        <button id="btnLogin" type="submit" class="btn btn-primary login-submit">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="appShell" class="hidden">
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>Quant Trade</h1>
+          <span class="brand-sub">16-Tranche Equity Ranking &amp; Questrade TFSA</span>
+        </div>
+      </div>
+      <div class="status-pills">
+        <span id="qtBadge" class="pill pill-warn">Questrade: Checking...</span>
+        <span id="nextRunBadge" class="pill pill-muted">Next Run: --</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="themeToggle" class="btn btn-ghost" title="Toggle Dark/Light Theme">Light Mode</button>
+      <button id="btnSync" class="btn btn-secondary">Sync Now</button>
+      <button id="btnExecLive" class="btn btn-danger">Execute Live</button>
+      <button id="btnLogout" class="btn btn-ghost">Logout</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero KPI Cards -->
+    <section class="kpi-grid">
+      <article class="kpi-card">
+        <div class="kpi-label">Total Capital</div>
+        <div id="kpiNavUsd" class="kpi-value">$--</div>
+        <div id="kpiNavCad" class="kpi-sub">CAD $--</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Total Return Since Launch</div>
+        <div id="kpiReturnDollar" class="kpi-value">$--</div>
+        <div id="kpiReturnPct" class="kpi-sub">--% vs launch</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Cash + SGOV Reserve</div>
+        <div id="kpiReserveUsd" class="kpi-value">$--</div>
+        <div id="kpiReservePct" class="kpi-sub">--% of NAV</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Open Positions</div>
+        <div id="kpiOpenCount" class="kpi-value">-- / 20</div>
+        <div id="kpiConvictionRatio" class="kpi-sub">Conviction Equity: --%</div>
+      </article>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="overview">Capital Overview</button>
+      <button class="tab" data-tab="suggestions">Buy Suggestions (Top 20)</button>
+      <button class="tab" data-tab="lifecycle">Portfolio Lifecycle</button>
+      <button class="tab" data-tab="settings">Settings &amp; Run Logs</button>
+    </nav>
+
+    <!-- Tab 1: Capital Overview -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Total Capital Curve</h2>
+            <p class="card-sub">NAV recorded at launch, hourly Questrade syncs, and live strategy executions</p>
+          </div>
+          <div class="btn-group">
+            <button id="ccyUsdBtn" class="btn btn-sm btn-primary">USD</button>
+            <button id="ccyCadBtn" class="btn btn-sm btn-ghost">CAD</button>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="capitalChart"></canvas>
+        </div>
+      </div>
+
+      <div class="overview-split">
+        <div class="card">
+          <h3>Portfolio Composition</h3>
+          <div class="comp-bar-wrap">
+            <div id="compEqBar" class="comp-seg comp-eq" style="width: 0%"></div>
+            <div id="compSgovBar" class="comp-seg comp-sgov" style="width: 0%"></div>
+            <div id="compCashBar" class="comp-seg comp-cash" style="width: 100%"></div>
+          </div>
+          <div class="comp-legend">
+            <span><i class="dot dot-eq"></i> Equities: <strong id="compEqText">$--</strong></span>
+            <span><i class="dot dot-sgov"></i> SGOV: <strong id="compSgovText">$--</strong></span>
+            <span><i class="dot dot-cash"></i> Cash: <strong id="compCashText">$--</strong></span>
+          </div>
+          <div class="tranche-box">
+            <div class="tranche-head">
+              <span>16-Tranche Schedule Ramp</span>
+              <strong id="trancheText">0 / 16 active</strong>
+            </div>
+            <div class="tranche-track">
+              <div id="trancheFill" class="tranche-fill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Latest Strategy Run</h3>
+          <div id="latestRunSummary" class="run-summary-grid">
+            <div class="muted">Loading latest run...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Buy Suggestions -->
+    <section id="tab-suggestions" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Top 20 Strategy Allocations &amp; Order Deltas</h2>
+            <p id="suggMeta" class="card-sub">Signal Date: -- | Conviction Equity: --% | SGOV Reserve: --%</p>
+          </div>
+          <div class="header-actions">
+            <span id="suggStatusBadge" class="badge badge-live">--</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Symbol</th>
+                <th>Score / Z</th>
+                <th>Target Wt %</th>
+                <th>Target Alloc</th>
+                <th>Current Pos</th>
+                <th>Order Delta</th>
+                <th>Action</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody id="suggestionsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Portfolio Lifecycle -->
+    <section id="tab-lifecycle" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Portfolio Lifecycle (Buy-In to Sell-Out)</h2>
+            <p class="card-sub">Every equity and cash ETF position tracked from entry through exit</p>
+          </div>
+          <div class="header-actions">
+            <div id="lifecyclePills" class="summary-pills"></div>
+            <div class="btn-group">
+              <button class="btn btn-sm btn-primary filter-pos" data-filter="all">All</button>
+              <button class="btn btn-sm btn-ghost filter-pos" data-filter="open">Open</button>
+              <button class="btn btn-sm btn-ghost filter-pos" data-filter="closed">Closed</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Status</th>
+                <th>Entry Date</th>
+                <th>Avg Entry</th>
+                <th>Current / Exit</th>
+                <th>Shares</th>
+                <th>Days</th>
+                <th>Tranche Wt</th>
+                <th>P&amp;L ($ / %)</th>
+              </tr>
+            </thead>
+            <tbody id="positionsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Settings & Run Logs -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="settings-grid">
+        <form id="scheduleForm" class="card form-card">
+          <h3>Strategy Schedule &amp; Execution</h3>
+          <div class="form-group">
+            <label>Execution Days (EST/EDT)</label>
+            <div class="day-checks">
+              <label><input type="checkbox" name="days" value="mon" /> Mon</label>
+              <label><input type="checkbox" name="days" value="tue" /> Tue</label>
+              <label><input type="checkbox" name="days" value="wed" /> Wed</label>
+              <label><input type="checkbox" name="days" value="thu" /> Thu</label>
+              <label><input type="checkbox" name="days" value="fri" /> Fri</label>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="schedTime">Run Time</label>
+              <input id="schedTime" type="time" required />
+            </div>
+            <div class="form-group">
+              <label for="schedTz">Timezone</label>
+              <input id="schedTz" type="text" value="America/New_York" required />
+            </div>
+            <div class="form-group">
+              <label for="minAdjUsd">Min Order ($ USD)</label>
+              <input id="minAdjUsd" type="number" step="0.50" min="0" required />
+            </div>
+          </div>
+          <div class="form-group checkbox-inline">
+            <label>
+              <input id="autoExecToggle" type="checkbox" />
+              Enable Scheduled Live Execution (submit orders automatically on schedule)
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Schedule</button>
+          </div>
+        </form>
+
+        <form id="questradeForm" class="card form-card">
+          <h3>Questrade API Credentials</h3>
+          <div class="form-group">
+            <label for="qtAccountId">Questrade Account ID</label>
+            <input id="qtAccountId" type="text" placeholder="e.g. 51234567" />
+          </div>
+          <div class="form-group">
+            <label for="qtRefreshToken">New Refresh Token (single-use; rotated automatically)</label>
+            <input id="qtRefreshToken" type="password" placeholder="Paste new refresh token to connect/rotate" autocomplete="off" />
+          </div>
+          <div id="qtCredMeta" class="muted small-text">API Server: -- | Token Expires: --</div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save &amp; Connect Questrade</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="logs-grid">
+        <div class="card">
+          <h3>Recent Strategy Runs</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Timestamp</th>
+                  <th>Signal</th>
+                  <th>Status</th>
+                  <th>Equities</th>
+                  <th>Orders</th>
+                </tr>
+              </thead>
+              <tbody id="runsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Sync &amp; Execution Logs</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody id="logsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirmModal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modalTitle">Confirm Live Order Execution</h3>
+      <p id="modalBody">This will submit live orders to your Questrade account. Proceed?</p>
+      <div class="modal-actions">
+        <button id="modalCancel" class="btn btn-ghost">Cancel</button>
+        <button id="modalConfirm" class="btn btn-danger">Confirm &amp; Submit</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+</body>
+</html>

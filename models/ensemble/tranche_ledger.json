@@ -1,0 +1,34 @@
+{
+  "updated_utc": "2026-12-07T01:40:12.756612+00:00",
+  "rebalance_count": 1,
+  "k_tranches": 16,
+  "active_tranches": [
+    {
+      "rebalance_idx": 0,
+      "signal_date": "2026-12-04",
+      "positions": [
+        {
+          "symbol": "DVA",
+          "sector": "Health Care",
+          "usd": 41.27
+        },
+        {
+          "symbol": "SNDK",
+          "sector": "Information Technology",
+          "usd": 35.13
+        },
+        {
+          "symbol": "VRSK",
+          "sector": "Industrials",
+          "usd": 27.98
+        },
+        {
+          "symbol": "T",
+          "sector": "Communication Services",
+          "usd": 27.03
+        }
+      ],
+      "sgov_usd": 0.0
+    }
+  ]
+}
