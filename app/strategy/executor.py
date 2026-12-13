@@ -4,9 +4,11 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import json
+from pathlib import Path
+import sys
+import tempfile
 from zoneinfo import ZoneInfo
 
-import pandas as pd
 from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,15 +26,12 @@ from app.database import (
 )
 from app.questrade_client import questrade_client
 from app.settings import get_settings
-from app.strategy.config import CASH_ETF, TRADABLE_UNIVERSE_PATH, load_strategy_config
-from app.strategy.features import fetch_finra_short_vol, prepare_inference_panel
-from app.strategy.inference import EnsembleInferenceEngine
-from app.strategy.portfolio import compute_rebalance_plan
+from app.strategy.config import load_strategy_config
 
 
 class StrategyExecutor:
     def __init__(self) -> None:
-        self._engine = EnsembleInferenceEngine()
+        self._run_lock = asyncio.Lock()
 
     async def _load_tranches_and_count(self, session: AsyncSession) -> tuple[list[dict], int]:
         rows = (await session.execute(select(Tranche).order_by(Tranche.rebalance_idx.asc()))).scalars().all()
@@ -108,74 +107,116 @@ class StrategyExecutor:
 
         return nav_usd, cur_pos_usd, cur_shares, live_prices
 
+    async def _compute_plan_in_subprocess(self, payload: dict) -> dict:
+        settings = get_settings()
+        with tempfile.TemporaryDirectory(prefix="qt-strategy-") as tmp_dir_str:
+            tmp_dir = Path(tmp_dir_str)
+            in_path = tmp_dir / "input.json"
+            out_path = tmp_dir / "output.json"
+            in_path.write_text(json.dumps(payload), encoding="utf-8")
+
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "app.strategy.worker",
+                "run-inference",
+                "--input",
+                str(in_path),
+                "--output",
+                str(out_path),
+                cwd=str(settings.project_root),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                _stdout, stderr = await proc.communicate()
+            except BaseException:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+                raise
+
+            result: dict | None = None
+            if out_path.exists():
+                try:
+                    raw = out_path.read_text(encoding="utf-8").strip()
+                    if raw:
+                        result = json.loads(raw)
+                except json.JSONDecodeError:
+                    result = None
+
+            if proc.returncode != 0 or not result or not result.get("ok"):
+                err_type = (result or {}).get("error_type", "RuntimeError")
+                err_msg = (result or {}).get("error")
+                if not err_msg:
+                    stderr_tail = stderr.decode("utf-8", errors="replace").strip()[-1000:]
+                    err_msg = f"Strategy worker failed (exit {proc.returncode}): {stderr_tail}"
+                if err_type == "ValueError":
+                    raise ValueError(err_msg)
+                raise RuntimeError(err_msg)
+
+            return result["plan"]
+
     async def run_strategy(self, session: AsyncSession) -> StrategyRun:
-        cfg = load_strategy_config()
-        min_adj = float(await get_setting(session, "min_adj_usd", str(cfg.get("min_adj_usd", 2.50))) or 2.50)
+        if self._run_lock.locked():
+            raise RuntimeError("A strategy run is already in progress.")
 
-        active_tranches, reb_count = await self._load_tranches_and_count(session)
-        nav_usd, cur_pos_usd, cur_shares, live_prices = await self._get_portfolio_state(session)
+        async with self._run_lock:
+            cfg = load_strategy_config()
+            min_adj = float(await get_setting(session, "min_adj_usd", str(cfg.get("min_adj_usd", 2.50))) or 2.50)
 
-        trad_uni = pd.read_parquet(TRADABLE_UNIVERSE_PATH)
-        q_syms = trad_uni[trad_uni["is_questrade_elig"].fillna(False)]["symbol"].astype(str).tolist()
-        finra_df = await fetch_finra_short_vol(q_syms)
+            active_tranches, reb_count = await self._load_tranches_and_count(session)
+            nav_usd, cur_pos_usd, cur_shares, live_prices = await self._get_portfolio_state(session)
 
-        tz_name = await get_setting(session, "schedule_timezone", "America/New_York") or "America/New_York"
-        exec_date = datetime.now(ZoneInfo(tz_name)).date()
+            tz_name = await get_setting(session, "schedule_timezone", "America/New_York") or "America/New_York"
+            exec_date = datetime.now(ZoneInfo(tz_name)).date()
 
-        def _score_sync() -> pd.DataFrame:
-            panel = prepare_inference_panel(
-                live_quotes=live_prices or None,
-                finra_df=finra_df,
-                target_date=exec_date,
+            plan = await self._compute_plan_in_subprocess(
+                {
+                    "cfg": cfg,
+                    "active_tranches": active_tranches,
+                    "rebalance_count": reb_count,
+                    "nav_usd": nav_usd,
+                    "current_positions_usd": cur_pos_usd if cur_pos_usd else None,
+                    "current_shares": cur_shares,
+                    "live_prices": live_prices,
+                    "min_order_usd": min_adj,
+                    "exec_date": exec_date.isoformat(),
+                }
             )
-            return self._engine.score_panel(panel, latest_only=True)
 
-        scores_df = await asyncio.to_thread(_score_sync)
-        plan = compute_rebalance_plan(
-            scores_df=scores_df,
-            tradable_uni_df=trad_uni,
-            cfg=cfg,
-            active_tranches=active_tranches,
-            rebalance_count=reb_count,
-            nav_usd=nav_usd,
-            current_positions_usd=cur_pos_usd if cur_pos_usd else None,
-            current_shares=cur_shares,
-            live_prices=live_prices,
-            min_order_usd=min_adj,
-        )
-
-        run = StrategyRun(
-            signal_date=plan["signal_date"],
-            status="EXECUTING",
-            nav_usd=plan["nav_usd"],
-            conviction_equity_ratio=plan["conviction_equity_ratio"],
-            sgov_allocation_usd=plan["sgov_allocation_usd"],
-            sgov_weight=plan["sgov_weight"],
-            active_equity_count=plan["active_equity_count"],
-            orders_count=len(plan["orders"]),
-        )
-        session.add(run)
-        await session.flush()
-
-        for alloc in plan["target_allocations"]:
-            session.add(TargetAllocation(run_id=run.id, **alloc))
-
-        exec_notes = await self._submit_orders(session, plan["orders"], source="STRATEGY_LIVE")
-        await self._persist_tranches(session, plan["updated_tranches"], plan["next_rebalance_count"])
-        run.status = "EXECUTED"
-        run.notes = exec_notes
-        await self._record_live_snapshot(session, nav_usd, plan, source="STRATEGY_LIVE")
-
-        session.add(
-            SyncLog(
-                source="STRATEGY_LIVE",
-                status="OK",
-                message=f"Run #{run.id} | Signal={run.signal_date} | Equities={run.active_equity_count}/20 | Orders={run.orders_count}",
+            run = StrategyRun(
+                signal_date=plan["signal_date"],
+                status="EXECUTING",
+                nav_usd=plan["nav_usd"],
+                conviction_equity_ratio=plan["conviction_equity_ratio"],
+                sgov_allocation_usd=plan["sgov_allocation_usd"],
+                sgov_weight=plan["sgov_weight"],
+                active_equity_count=plan["active_equity_count"],
+                orders_count=len(plan["orders"]),
             )
-        )
-        await session.commit()
-        await session.refresh(run)
-        return run
+            session.add(run)
+            await session.flush()
+
+            for alloc in plan["target_allocations"]:
+                session.add(TargetAllocation(run_id=run.id, **alloc))
+
+            exec_notes = await self._submit_orders(session, plan["orders"], source="STRATEGY_LIVE")
+            await self._persist_tranches(session, plan["updated_tranches"], plan["next_rebalance_count"])
+            run.status = "EXECUTED"
+            run.notes = exec_notes
+            await self._record_live_snapshot(session, nav_usd, plan, source="STRATEGY_LIVE")
+
+            session.add(
+                SyncLog(
+                    source="STRATEGY_LIVE",
+                    status="OK",
+                    message=f"Run #{run.id} | Signal={run.signal_date} | Equities={run.active_equity_count}/20 | Orders={run.orders_count}",
+                )
+            )
+            await session.commit()
+            await session.refresh(run)
+            return run
 
     async def _submit_orders(self, session: AsyncSession, orders: list[dict], source: str) -> str:
         account_id = (await get_setting(session, "questrade_account_id") or "").strip()

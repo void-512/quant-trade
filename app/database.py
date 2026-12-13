@@ -1,7 +1,10 @@
 """Async SQLite database engine, ORM models, and default settings initialization."""
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import secrets
+import sys
 from datetime import datetime, timezone
 from typing import AsyncGenerator
 from zoneinfo import ZoneInfo
@@ -15,12 +18,14 @@ from sqlalchemy import (
     String,
     Text,
     event,
+    func,
     select,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.settings import get_settings
+from app.strategy.config import UNIVERSE_META_PATH
 
 
 class Base(DeclarativeBase):
@@ -172,6 +177,13 @@ class SyncLog(Base):
     message: Mapped[str] = mapped_column(Text, default="")
 
 
+class UniverseSector(Base):
+    __tablename__ = "universe_sectors"
+
+    symbol: Mapped[str] = mapped_column(String(24), primary_key=True)
+    gics_sector: Mapped[str] = mapped_column(String(64), default="Unknown")
+
+
 _settings = get_settings()
 _db_path = _settings.database_path
 _db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -216,6 +228,53 @@ async def get_all_settings(session: AsyncSession) -> dict[str, str]:
     return {r.key: r.value for r in rows}
 
 
+async def get_sector_map(session: AsyncSession) -> dict[str, str]:
+    rows = (await session.execute(select(UniverseSector.symbol, UniverseSector.gics_sector))).all()
+    return {sym: sector for sym, sector in rows}
+
+
+async def _ensure_universe_sectors_seeded() -> None:
+    if not UNIVERSE_META_PATH.exists():
+        return
+
+    meta_sha256 = hashlib.sha256(UNIVERSE_META_PATH.read_bytes()).hexdigest()
+    async with async_session_factory() as session:
+        existing_count = (await session.execute(select(func.count(UniverseSector.symbol)))).scalar_one()
+        stored_sha256 = await get_setting(session, "universe_sectors_sha256")
+        if existing_count > 0 and stored_sha256 == meta_sha256:
+            return
+
+    settings = get_settings()
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "app.strategy.worker",
+        "seed-sectors",
+        "--db",
+        str(settings.database_path.resolve()),
+        "--parquet",
+        str(UNIVERSE_META_PATH.resolve()),
+        cwd=str(settings.project_root),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _stdout, stderr = await proc.communicate()
+    except BaseException:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
+
+    if proc.returncode != 0:
+        stderr_text = stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Failed to seed universe_sectors (exit {proc.returncode}): {stderr_text}")
+
+    async with async_session_factory() as session:
+        await set_setting(session, "universe_sectors_sha256", meta_sha256)
+        await session.commit()
+
+
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -258,3 +317,5 @@ async def init_db() -> None:
                 await set_setting(session, "questrade_last_error", "")
 
         await session.commit()
+
+    await _ensure_universe_sectors_seeded()

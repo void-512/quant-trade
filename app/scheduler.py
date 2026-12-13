@@ -18,13 +18,14 @@ from app.database import (
     Trade,
     Tranche,
     async_session_factory,
+    get_sector_map,
     get_setting,
     set_setting,
     utc_now,
 )
 from app.questrade_client import questrade_client
 from app.settings import get_settings
-from app.strategy.config import CASH_ETF, UNIVERSE_META_PATH
+from app.strategy.config import CASH_ETF
 
 
 def _parse_iso_dt(raw: str | None) -> datetime:
@@ -40,12 +41,6 @@ def _parse_iso_dt(raw: str | None) -> datetime:
 async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
     """Sync Questrade balances, positions, executions, quotes, and append a capital snapshot."""
     settings = get_settings()
-    sector_map: dict[str, str] = {}
-    if UNIVERSE_META_PATH.exists():
-        import pandas as pd
-
-        meta_df = pd.read_parquet(UNIVERSE_META_PATH)[["symbol", "gics_sector"]]
-        sector_map = dict(zip(meta_df["symbol"].astype(str), meta_df["gics_sector"].astype(str)))
 
     async with async_session_factory() as session:
         account_id = (await get_setting(session, "questrade_account_id") or "").strip()
@@ -153,6 +148,7 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
                     tranche_usd_map[s] = tranche_usd_map.get(s, 0.0) + float(p.get("usd", 0.0))
 
             # Reconcile OPEN and CLOSED positions
+            sector_map = await get_sector_map(session)
             now = utc_now()
             open_db_rows = (
                 await session.execute(select(Position).where(Position.status == "OPEN"))
