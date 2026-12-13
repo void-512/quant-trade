@@ -5,7 +5,6 @@ import json
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import pandas as pd
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -43,6 +42,8 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
     settings = get_settings()
     sector_map: dict[str, str] = {}
     if UNIVERSE_META_PATH.exists():
+        import pandas as pd
+
         meta_df = pd.read_parquet(UNIVERSE_META_PATH)[["symbol", "gics_sector"]]
         sector_map = dict(zip(meta_df["symbol"].astype(str), meta_df["gics_sector"].astype(str)))
 

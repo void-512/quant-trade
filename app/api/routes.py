@@ -34,7 +34,6 @@ from app.questrade_client import QuestradeAuthError, questrade_client
 from app.scheduler import sync_account_and_market, trading_scheduler
 from app.settings import get_settings
 from app.strategy.config import load_strategy_config
-from app.strategy.executor import strategy_executor
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 router = APIRouter(prefix="/api", tags=["trading"], dependencies=[Depends(require_auth)])
@@ -337,6 +336,8 @@ async def get_runs(
 
 @router.post("/runs/execute-live")
 async def trigger_live_execution(session: AsyncSession = Depends(get_db)) -> dict:
+    from app.strategy.executor import strategy_executor
+
     try:
         run = await strategy_executor.run_strategy(session)
         return _serialize_run(run, include_allocations=True)

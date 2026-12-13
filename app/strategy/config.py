@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
-import pandas as pd
+if TYPE_CHECKING:
+    import numpy as np
+    import pandas as pd
 
 PROJECT_ROOT = Path.cwd().resolve()
 
@@ -97,6 +99,9 @@ def load_feature_schema() -> dict:
 
 def extract_feature_matrix(df: pd.DataFrame, feature_cols: list[str]) -> np.ndarray:
     """Fill missing/NaN/inf standardized features with 0.0 and return contiguous float32 matrix."""
+    import numpy as np
+    import pandas as pd
+
     n = len(df)
     mat = np.zeros((n, len(feature_cols)), dtype=np.float32)
     for j, col in enumerate(feature_cols):

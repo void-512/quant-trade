@@ -6,7 +6,7 @@ APP_PID=$!
 
 CF_PID=""
 if [ -n "${CF_TUNNEL_TOKEN:-}" ]; then
-  TUNNEL_TOKEN="$CF_TUNNEL_TOKEN" cloudflared tunnel --no-autoupdate run &
+  TUNNEL_TOKEN="$CF_TUNNEL_TOKEN" cloudflared tunnel --no-autoupdate --edge-ip-version 4 run &
   CF_PID=$!
 fi
 

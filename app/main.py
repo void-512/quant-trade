@@ -1,7 +1,8 @@
 """FastAPI application entrypoint, lifespan startup, and static dashboard mount."""
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +19,6 @@ from app.strategy.config import FRONTEND_DIR
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await init_db()
-    await sync_account_and_market(source="LAUNCH")
 
     async with async_session_factory() as session:
         days = await get_setting(session, "schedule_days", "mon,thu") or "mon,thu"
@@ -26,9 +26,14 @@ async def lifespan(_app: FastAPI):
         tz = await get_setting(session, "schedule_timezone", "America/New_York") or "America/New_York"
 
     trading_scheduler.start(days=days, time_hhmm=time_hhmm, tz=tz)
+    launch_sync_task = asyncio.create_task(sync_account_and_market(source="LAUNCH"))
     try:
         yield
     finally:
+        if not launch_sync_task.done():
+            launch_sync_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await launch_sync_task
         trading_scheduler.stop()
         await questrade_client.close()
         await engine.dispose()
