@@ -1,6 +1,8 @@
 """16-tranche portfolio aggregation, conviction gating, N_max=20 & 5% cap consolidation."""
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
 
@@ -96,7 +98,7 @@ def compute_rebalance_plan(
         & (df["close_raw"] >= 5.0)
     ].copy()
 
-    sig_dt = str(df["date"].max()) if len(df) else ""
+    sig_dt = str(df["date"].max()) if len(df) else date.today().isoformat()
     if sig_dt:
         df = df[df["date"].astype(str) == sig_dt].sort_values("ensemble_score", ascending=False).reset_index(drop=True)
 

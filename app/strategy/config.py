@@ -24,7 +24,6 @@ FEATURE_SCHEMA_PATH = DATA_DIR / "feature_schema.json"
 UNIVERSE_META_PATH = DATA_DIR / "universe_meta.parquet"
 TRADABLE_UNIVERSE_PATH = ENSEMBLE_DIR / "tradable_universe.parquet"
 WARM_HISTORY_PATH = DATA_DIR / "warm_history.parquet"
-TRANCHE_LEDGER_PATH = ENSEMBLE_DIR / "tranche_ledger.json"
 LATEST_SCORES_PATH = ENSEMBLE_DIR / "latest_eod_scores.parquet"
 SAMPLE_PANEL_PATH = DATA_DIR / "sample_feature_panel.parquet"
 

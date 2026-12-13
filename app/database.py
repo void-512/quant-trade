@@ -1,10 +1,8 @@
-"""Async SQLite database engine, ORM models, and initial seeding."""
+"""Async SQLite database engine, ORM models, and default settings initialization."""
 from __future__ import annotations
 
-import json
 import secrets
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import AsyncGenerator
 
 from sqlalchemy import (
@@ -22,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.settings import get_settings
-from app.strategy.config import TRANCHE_LEDGER_PATH
 
 
 class Base(DeclarativeBase):
@@ -185,7 +182,8 @@ engine = create_async_engine(_db_url, echo=False, future=True)
 @event.listens_for(engine.sync_engine, "connect")
 def _set_sqlite_pragma(dbapi_conn, _conn_record) -> None:
     cursor = dbapi_conn.cursor()
-    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA journal_mode=DELETE")
+    cursor.execute("PRAGMA busy_timeout=5000")
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()
 
@@ -256,22 +254,5 @@ async def init_db() -> None:
                 await set_setting(session, "questrade_access_token", "")
                 await set_setting(session, "questrade_token_expires_at", "")
                 await set_setting(session, "questrade_last_error", "")
-
-        # Seed tranches from tranche_ledger.json on first boot if empty
-        existing_tranches = (await session.execute(select(Tranche.id).limit(1))).first()
-        if existing_tranches is None and TRANCHE_LEDGER_PATH.exists():
-            with open(TRANCHE_LEDGER_PATH, encoding="utf-8") as f:
-                ledger = json.load(f)
-            for tr in ledger.get("active_tranches", []):
-                session.add(
-                    Tranche(
-                        rebalance_idx=int(tr["rebalance_idx"]),
-                        signal_date=str(tr.get("signal_date", "")),
-                        positions_json=json.dumps(tr.get("positions", [])),
-                        sgov_usd=float(tr.get("sgov_usd", 0.0)),
-                    )
-                )
-            reb_cnt = int(ledger.get("rebalance_count", len(ledger.get("active_tranches", []))))
-            await set_setting(session, "rebalance_count", str(reb_cnt))
 
         await session.commit()
