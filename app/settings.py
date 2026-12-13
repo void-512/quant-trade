@@ -4,6 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path.cwd().resolve()
@@ -23,18 +24,15 @@ class AppSettings(BaseSettings):
     default_nav_usd: float = 2102.60
     host: str = "0.0.0.0"
     port: int = 8000
+    database_path: Path = Field(default_factory=lambda: PROJECT_ROOT / "data.db")
 
     @property
     def project_root(self) -> Path:
         return Path.cwd().resolve()
 
     @property
-    def database_path(self) -> Path:
-        return self.project_root / "app" / "database" / "quant_trade.db"
-
-    @property
     def sqlite_url(self) -> str:
-        return f"sqlite+aiosqlite:///{self.database_path}"
+        return f"sqlite+aiosqlite:///{self.database_path.resolve()}"
 
     @property
     def effective_refresh_token(self) -> str | None:
