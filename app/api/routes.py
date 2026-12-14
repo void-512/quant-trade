@@ -110,9 +110,10 @@ def _serialize_run(run: StrategyRun) -> dict:
 
 @router.get("/dashboard")
 async def get_dashboard(session: AsyncSession = Depends(get_db)) -> dict:
-    snaps = (
-        await session.execute(select(CapitalSnapshot).order_by(CapitalSnapshot.recorded_at.asc()))
+    snaps_desc = (
+        await session.execute(select(CapitalSnapshot).order_by(desc(CapitalSnapshot.recorded_at)).limit(500))
     ).scalars().all()
+    snaps = list(reversed(snaps_desc))
     latest_snap = snaps[-1] if snaps else None
 
     baseline_raw = await get_setting(session, "launch_baseline_nav_usd")
@@ -156,7 +157,7 @@ async def get_dashboard(session: AsyncSession = Depends(get_db)) -> dict:
                 "cumulative_return_pct": s.cumulative_return_pct,
                 "source": s.source,
             }
-            for s in snaps[-500:]
+            for s in snaps
         ],
         "latest_run": _serialize_run(latest_run) if latest_run else None,
         "questrade": qt_status,

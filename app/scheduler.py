@@ -168,8 +168,19 @@ async def process_questrade_executions(
     if not qt_executions:
         return 0
 
+    candidate_ids = {str(ex.get("id") or "").strip() for ex in qt_executions}
+    candidate_ids.discard("")
+    if not candidate_ids:
+        return 0
+
     existing_ids = set(
-        (await session.execute(select(ProcessedExecution.execution_id))).scalars().all()
+        (
+            await session.execute(
+                select(ProcessedExecution.execution_id).where(
+                    ProcessedExecution.execution_id.in_(candidate_ids)
+                )
+            )
+        ).scalars().all()
     )
 
     parsed: list[tuple[datetime, str, str, str, int, float]] = []
@@ -450,32 +461,41 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
                 nav_cad = round(nav_usd * 1.38, 2)
 
             # Upsert executions into trades
+            trade_ext_ids = {str(ex.get("id") or "") for ex in qt_executions if ex.get("id")}
+            existing_trade_ids: set[str] = set()
+            if trade_ext_ids:
+                existing_trade_ids = set(
+                    (
+                        await session.execute(
+                            select(Trade.external_execution_id).where(
+                                Trade.external_execution_id.in_(trade_ext_ids)
+                            )
+                        )
+                    ).scalars().all()
+                )
             for ex in qt_executions:
                 ext_id = str(ex.get("id") or "")
-                if not ext_id:
+                if not ext_id or ext_id in existing_trade_ids:
                     continue
-                exists = (
-                    await session.execute(select(Trade.id).where(Trade.external_execution_id == ext_id))
-                ).first()
-                if exists is None:
-                    qty = float(ex.get("quantity", 0.0))
-                    px = float(ex.get("price", 0.0))
-                    raw_act = str(ex.get("side") or ex.get("action") or "BUY").upper()
-                    session.add(
-                        Trade(
-                            external_execution_id=ext_id,
-                            questrade_order_id=str(ex.get("orderId") or ""),
-                            symbol=str(ex.get("symbol", "")).upper(),
-                            action="BUY" if raw_act.startswith("BUY") else "SELL",
-                            quantity=qty,
-                            price=px,
-                            total_usd=round(qty * px, 2),
-                            commission=float(ex.get("commission", 0.0)),
-                            executed_at=_parse_iso_dt(ex.get("timestamp")),
-                            source=source,
-                            status="FILLED",
-                        )
+                existing_trade_ids.add(ext_id)
+                qty = float(ex.get("quantity", 0.0))
+                px = float(ex.get("price", 0.0))
+                raw_act = str(ex.get("side") or ex.get("action") or "BUY").upper()
+                session.add(
+                    Trade(
+                        external_execution_id=ext_id,
+                        questrade_order_id=str(ex.get("orderId") or ""),
+                        symbol=str(ex.get("symbol", "")).upper(),
+                        action="BUY" if raw_act.startswith("BUY") else "SELL",
+                        quantity=qty,
+                        price=px,
+                        total_usd=round(qty * px, 2),
+                        commission=float(ex.get("commission", 0.0)),
+                        executed_at=_parse_iso_dt(ex.get("timestamp")),
+                        source=source,
+                        status="FILLED",
                     )
+                )
 
             # Match fills before expiring stale BUY suggestions
             matched_cnt = await process_questrade_executions(session, qt_executions)

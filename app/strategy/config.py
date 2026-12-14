@@ -105,10 +105,16 @@ def extract_feature_matrix(df: pd.DataFrame, feature_cols: list[str]) -> np.ndar
     n = len(df)
     mat = np.zeros((n, len(feature_cols)), dtype=np.float32)
     for j, col in enumerate(feature_cols):
-        if col in df.columns:
-            arr = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=np.float32, copy=True)
-            bad = ~np.isfinite(arr)
-            if bad.any():
-                arr[bad] = 0.0
-            mat[:, j] = arr
-    return np.ascontiguousarray(mat, dtype=np.float32)
+        if col not in df.columns:
+            continue
+        series = df[col]
+        if np.issubdtype(series.dtype, np.floating):
+            arr = series.to_numpy(dtype=np.float32, copy=False)
+        else:
+            arr = pd.to_numeric(series, errors="coerce").to_numpy(dtype=np.float32, copy=False)
+        bad = ~np.isfinite(arr)
+        if bad.any():
+            arr = arr.copy()
+            arr[bad] = 0.0
+        mat[:, j] = arr
+    return mat

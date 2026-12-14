@@ -227,13 +227,23 @@ async def get_setting(session: AsyncSession, key: str, default: str | None = Non
     return row.value if row is not None else default
 
 
+_auth_secret_version = 0
+
+
+def get_auth_secret_version() -> int:
+    return _auth_secret_version
+
+
 async def set_setting(session: AsyncSession, key: str, value: str) -> None:
+    global _auth_secret_version
     row = await session.get(AppSetting, key)
     if row is None:
         session.add(AppSetting(key=key, value=str(value)))
     else:
         row.value = str(value)
         row.updated_at = utc_now()
+    if key == "auth_session_secret":
+        _auth_secret_version += 1
 
 
 async def get_all_settings(session: AsyncSession) -> dict[str, str]:

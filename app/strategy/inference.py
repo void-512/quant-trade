@@ -169,11 +169,21 @@ class EnsembleInferenceEngine:
         base_feats = self.base_cfg["screened_features"]
         base_top25 = self.base_cfg["top25_features"]
 
-        df_inf = df_panel[df_panel["is_eligible_entry"].fillna(False).astype(bool)].sort_values(["date", "symbol"]).reset_index(drop=True)
-        if len(df_inf) == 0:
-            return df_inf
+        df_elig = df_panel[df_panel["is_eligible_entry"].fillna(False).astype(bool)]
+        if len(df_elig) == 0:
+            return df_elig.reset_index(drop=True)
 
-        X_vt = extract_feature_matrix(df_inf, sel_feats)
+        if latest_only:
+            df_seq = df_elig.sort_values(["symbol", "date"]).reset_index(drop=True)
+            max_dt = df_seq["date"].max()
+            target_pos = np.flatnonzero((df_seq["date"] == max_dt).to_numpy())
+            df_target = df_seq.iloc[target_pos].reset_index(drop=True)
+        else:
+            df_target = df_elig.sort_values(["date", "symbol"]).reset_index(drop=True)
+            df_seq = df_target
+            target_pos = None
+
+        X_vt = extract_feature_matrix(df_target, sel_feats)
         X_vt25 = X_vt[:, :25]
         vpreds: dict[str, np.ndarray] = {}
         w_static = self.strategy_cfg["static_weights"]
@@ -228,7 +238,9 @@ class EnsembleInferenceEngine:
             vpreds["ft_transformer"] = np.zeros(len(X_vt), dtype=np.float32)
 
         if float(w_static.get("gru", 0.0)) != 0.0:
-            vpreds["gru"] = self._infer_gru(df_inf, top25, ENSEMBLE_CHECKPOINTS_DIR / "gru.pt")
+            vpreds["gru"] = self._infer_gru(
+                df_seq, top25, ENSEMBLE_CHECKPOINTS_DIR / "gru.pt", target_pos=target_pos, presorted=latest_only
+            )
         else:
             vpreds["gru"] = np.zeros(len(X_vt), dtype=np.float32)
 
@@ -249,10 +261,10 @@ class EnsembleInferenceEngine:
                 sv_sg[i : i + 8192] = pr.variance.clamp_min(1e-6).sqrt().numpy()
         vpreds["svgp_mu"] = sv_mu
         vpreds["svgp_sigma"] = sv_sg
-        del sv_m, sv_l, ck_sv
+        del sv_m, sv_l, ck_sv, X_vt, X_vt25
 
         # 5. Base stage 4-model predictions
-        X_base = extract_feature_matrix(df_inf, base_feats)
+        X_base = extract_feature_matrix(df_target, base_feats)
         xh2 = xgb.XGBRegressor()
         xh2.load_model(str(BASE_CHECKPOINTS_DIR / "xgb_huber.json"))
         xh2.set_params(device="cpu")
@@ -279,13 +291,15 @@ class EnsembleInferenceEngine:
                 mu, _, _, _ = m_mlp2(torch.tensor(X_base[i : i + 8192], dtype=torch.float32, device=DEVICE))
                 mlp2[i : i + 8192] = mu.numpy()
         vpreds["base_mlp_score"] = mlp2
-        del m_mlp2
+        del m_mlp2, X_base
 
-        vpreds["base_gru_score"] = self._infer_gru(df_inf, base_top25, BASE_CHECKPOINTS_DIR / "gru.pt")
+        vpreds["base_gru_score"] = self._infer_gru(
+            df_seq, base_top25, BASE_CHECKPOINTS_DIR / "gru.pt", target_pos=target_pos, presorted=latest_only
+        )
         gc.collect()
 
         # 6. Cross-sectional z-scoring & uncertainty-penalized ensemble blending
-        df_scored = df_inf.assign(**vpreds)
+        df_scored = df_target.assign(**vpreds)
         df_scored = zscore_tradable_cols(df_scored, ENSEMBLE_MODEL_NAMES + BASE_MODEL_NAMES)
 
         static_score = np.zeros(len(df_scored), dtype=np.float64)
@@ -306,35 +320,51 @@ class EnsembleInferenceEngine:
         alpha_base = float(self.strategy_cfg["alpha_base_blend"])
         ens_score = ((1.0 - alpha_base) * static_score + alpha_base * base_score) / np.sqrt(1.0 + lam_uq * (sig_norm ** 2))
 
-        df_scored = df_scored.assign(
+        return df_scored.assign(
             static_score=static_score.astype(np.float32),
             base_score=base_score.astype(np.float32),
             sig_norm=sig_norm.astype(np.float32),
             ensemble_score=ens_score.astype(np.float32),
         )
-        if latest_only:
-            max_dt = df_scored["date"].max()
-            return df_scored[df_scored["date"] == max_dt].reset_index(drop=True)
-        return df_scored
 
     @staticmethod
-    def _infer_gru(df_inf: pd.DataFrame, feat_cols: list[str], ckpt_path) -> np.ndarray:
-        df_sq = df_inf[["symbol", "date", *feat_cols]].copy()
-        df_sq["_orig"] = np.arange(len(df_sq), dtype=np.int64)
-        df_sq = df_sq.sort_values(["symbol", "date"]).reset_index(drop=True)
+    def _infer_gru(
+        df_inf: pd.DataFrame,
+        feat_cols: list[str],
+        ckpt_path,
+        target_pos: np.ndarray | None = None,
+        presorted: bool = False,
+    ) -> np.ndarray:
+        if presorted:
+            df_sq = df_inf
+            orig_idx = None
+        else:
+            df_sq = df_inf[["symbol", "date", *feat_cols]].copy()
+            df_sq["_orig"] = np.arange(len(df_sq), dtype=np.int64)
+            df_sq = df_sq.sort_values(["symbol", "date"]).reset_index(drop=True)
+            orig_idx = df_sq["_orig"].to_numpy(dtype=np.int64)
+
         X_sq = extract_feature_matrix(df_sq, feat_cols)
-        df_sq["_si"] = np.arange(len(df_sq), dtype=np.int64)
-        s_st = df_sq.groupby("symbol")["_si"].transform("min").to_numpy(dtype=np.int64)
+        syms = df_sq["symbol"].to_numpy()
+        s_st = np.empty(len(df_sq), dtype=np.int64)
+        s_st[0] = 0
+        for i in range(1, len(df_sq)):
+            s_st[i] = s_st[i - 1] if syms[i] == syms[i - 1] else i
 
         m_gru = BehavioralGRU(len(feat_cols), 64, 0.25).to(DEVICE)
         m_gru.load_state_dict(torch.load(ckpt_path, map_location=DEVICE, weights_only=True))
         m_gru.eval()
-        g_v = np.empty(len(df_sq), dtype=np.float32)
+
+        eval_indices = target_pos if target_pos is not None else np.arange(len(df_sq), dtype=np.int64)
+        g_v = np.empty(len(eval_indices), dtype=np.float32)
         with torch.no_grad():
-            for i in range(0, len(df_sq), 4096):
-                idx_batch = np.arange(i, min(i + 4096, len(df_sq)), dtype=np.int64)
+            for i in range(0, len(eval_indices), 4096):
+                idx_batch = eval_indices[i : i + 4096]
                 mu, _, _ = m_gru(gather_seq_batch(idx_batch, X_sq, s_st, 20).to(DEVICE))
                 g_v[i : i + 4096] = mu.numpy()
+
+        if orig_idx is None or target_pos is not None:
+            return g_v
         g_out = np.empty(len(df_sq), dtype=np.float32)
-        g_out[df_sq["_orig"].to_numpy(dtype=np.int64)] = g_v
+        g_out[orig_idx] = g_v
         return g_out

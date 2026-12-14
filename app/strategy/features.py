@@ -542,29 +542,42 @@ def prepare_inference_panel(
         df_norm = standardize_sector_features(df_base[df_base["pass_tradability"] & (~df_base["is_ma_pinned"])].copy())
         df_enr = enrich_panel_features(df_norm, finra_df=finra_df, eval_tail=30)
     else:
+        import pyarrow.parquet as pq
+
         # Use sample_feature_panel + warm_history tail for full 41 + 36 feature coverage
-        warm = pd.read_parquet(WARM_HISTORY_PATH)
-        sample = pd.read_parquet(SAMPLE_PANEL_PATH) if SAMPLE_PANEL_PATH.exists() else pd.DataFrame()
-        if len(sample) > 0:
-            # Keep last 30 dates from combined warm + sample so GRU has >=20-day sequence context
-            common_cols = [c for c in sample.columns if c in warm.columns or c in all_req_feats or c in (
+        warm_schema_cols = pq.read_schema(WARM_HISTORY_PATH).names
+        warm_cols_set = set(warm_schema_cols)
+        if SAMPLE_PANEL_PATH.exists():
+            sample_schema_cols = pq.read_schema(SAMPLE_PANEL_PATH).names
+            keep_set = set(all_req_feats) | {
                 "symbol", "date", "gics_sector", "sector_etf", "is_delisted", "is_eligible_entry",
                 "close_raw", "adv_dollar_20d", "gk_vol_20d", "beta_mkt_126d", "beta_sec_126d",
                 "dd_252d", "cgo_252d", "is_questrade_elig",
-            )]
-            df_enr = sample[common_cols].copy()
-            # Prepend trailing warm_history dates before sample.date.min() if needed
+            }
+            common_cols = [c for c in sample_schema_cols if c in warm_cols_set or c in keep_set]
+            df_enr = pd.read_parquet(SAMPLE_PANEL_PATH, columns=common_cols)
+        else:
+            df_enr = pd.DataFrame()
+
+        if len(df_enr) > 0:
+            # Prepend trailing 20 warm_history dates before sample.date.min() so GRU has >=20-day sequence context
             min_s_dt = df_enr["date"].min()
-            warm_tail = warm[warm["date"] < min_s_dt].copy()
-            if len(warm_tail) > 0:
-                last_dates = sorted(warm_tail["date"].unique())[-20:]
-                warm_tail = warm_tail[warm_tail["date"].isin(last_dates)]
+            min_s_date = min_s_dt.date() if hasattr(min_s_dt, "date") else min_s_dt
+            warm_dates_all = pq.read_table(WARM_HISTORY_PATH, columns=["date"]).column("date").to_pylist()
+            last_dates = sorted({d for d in warm_dates_all if d < min_s_date})[-20:]
+            if last_dates:
+                warm_read_cols = [c for c in common_cols if c in warm_cols_set]
+                warm_tail = pd.read_parquet(
+                    WARM_HISTORY_PATH,
+                    columns=warm_read_cols,
+                    filters=[("date", "in", last_dates)],
+                )
                 for c in common_cols:
                     if c not in warm_tail.columns:
                         warm_tail[c] = 0.0 if (c.endswith("_sz") or c.endswith("_srank")) else np.nan
                 df_enr = pd.concat([warm_tail[common_cols], df_enr], ignore_index=True)
         else:
-            df_enr = warm.copy()
+            df_enr = pd.read_parquet(WARM_HISTORY_PATH)
 
         df_enr = df_enr.sort_values(["symbol", "date"]).reset_index(drop=True)
         anchor_dt = target_date or date.today()

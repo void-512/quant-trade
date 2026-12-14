@@ -9,23 +9,33 @@ import time
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db, get_setting, set_setting
+from app.database import get_auth_secret_version, get_db, get_setting, set_setting
 from app.settings import get_settings
 
 SESSION_COOKIE_NAME = "qt_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
 
+_signing_key_cache: tuple[str, int, bytes] | None = None
+
 
 async def _get_signing_key(session: AsyncSession) -> bytes | None:
+    global _signing_key_cache
     pwd = get_settings().effective_login_pwd
     if not pwd:
         return None
+    ver = get_auth_secret_version()
+    if _signing_key_cache is not None and _signing_key_cache[0] == pwd and _signing_key_cache[1] == ver:
+        return _signing_key_cache[2]
+
     secret = (await get_setting(session, "auth_session_secret") or "").strip()
     if not secret:
         secret = secrets.token_hex(32)
         await set_setting(session, "auth_session_secret", secret)
         await session.commit()
-    return hashlib.sha256(f"qt-dashboard-session:{pwd}:{secret}".encode("utf-8")).digest()
+        ver = get_auth_secret_version()
+    key = hashlib.sha256(f"qt-dashboard-session:{pwd}:{secret}".encode("utf-8")).digest()
+    _signing_key_cache = (pwd, ver, key)
+    return key
 
 
 async def create_session_token(session: AsyncSession) -> str:

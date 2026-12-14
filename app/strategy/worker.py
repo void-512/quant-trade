@@ -51,14 +51,13 @@ def _seed_sectors(db_path: Path, parquet_path: Path) -> int:
 def _run_inference(input_path: Path, output_path: Path) -> int:
     """Execute feature preparation, ensemble scoring, and rebalance planning in isolation."""
     try:
-        import asyncio
         from datetime import date, datetime
 
         import numpy as np
         import pandas as pd
 
         from app.strategy.config import TRADABLE_UNIVERSE_PATH
-        from app.strategy.features import fetch_finra_short_vol, prepare_inference_panel
+        from app.strategy.features import prepare_inference_panel
         from app.strategy.inference import EnsembleInferenceEngine
         from app.strategy.portfolio import compute_set_buy_plan
 
@@ -66,12 +65,8 @@ def _run_inference(input_path: Path, output_path: Path) -> int:
             payload = json.load(f)
 
         trad_uni = pd.read_parquet(TRADABLE_UNIVERSE_PATH)
-        q_syms = trad_uni[trad_uni["is_questrade_elig"].fillna(False)]["symbol"].astype(str).tolist()
-        finra_df = asyncio.run(fetch_finra_short_vol(q_syms))
-
         panel = prepare_inference_panel(
             live_quotes=payload["live_prices"] or None,
-            finra_df=finra_df,
             target_date=date.fromisoformat(payload["exec_date"]),
         )
         engine = EnsembleInferenceEngine()
