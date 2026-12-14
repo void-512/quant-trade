@@ -48,7 +48,7 @@
     <div class="topbar-actions">
       <button id="themeToggle" class="btn btn-ghost" title="Toggle Dark/Light Theme">Light Mode</button>
       <button id="btnSync" class="btn btn-secondary">Sync Now</button>
-      <button id="btnExecLive" class="btn btn-danger">Execute Live</button>
+      <button id="btnRunStrategy" class="btn btn-primary">Run Strategy</button>
       <button id="btnLogout" class="btn btn-ghost">Logout</button>
     </div>
   </header>
@@ -92,7 +92,7 @@
         <div class="card-header">
           <div>
             <h2>Total Capital Curve</h2>
-            <p class="card-sub">NAV recorded at launch, hourly Questrade syncs, and live strategy executions</p>
+            <p class="card-sub">NAV recorded at launch, hourly Questrade syncs, and strategy runs</p>
           </div>
           <div class="btn-group">
             <button id="ccyUsdBtn" class="btn btn-sm btn-primary">USD</button>
@@ -146,7 +146,7 @@
             <p id="suggMeta" class="card-sub">Signal Date: -- | Conviction Equity: --% | SGOV Reserve: --%</p>
           </div>
           <div class="header-actions">
-            <span id="suggStatusBadge" class="badge badge-live">--</span>
+            <span id="suggStatusBadge" class="badge badge-ok">--</span>
           </div>
         </div>
         <div class="table-wrap">
@@ -212,9 +212,9 @@
     <section id="tab-settings" class="tab-panel">
       <div class="settings-grid">
         <form id="scheduleForm" class="card form-card">
-          <h3>Strategy Schedule &amp; Execution</h3>
+          <h3>Strategy Schedule</h3>
           <div class="form-group">
-            <label>Execution Days (EST/EDT)</label>
+            <label>Run Days (EST/EDT)</label>
             <div class="day-checks">
               <label><input type="checkbox" name="days" value="mon" /> Mon</label>
               <label><input type="checkbox" name="days" value="tue" /> Tue</label>
@@ -236,12 +236,6 @@
               <label for="minAdjUsd">Min Order ($ USD)</label>
               <input id="minAdjUsd" type="number" step="0.50" min="0" required />
             </div>
-          </div>
-          <div class="form-group checkbox-inline">
-            <label>
-              <input id="autoExecToggle" type="checkbox" />
-              Enable Scheduled Live Execution (submit orders automatically on schedule)
-            </label>
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save Schedule</button>
@@ -286,7 +280,7 @@
         </div>
 
         <div class="card">
-          <h3>Sync &amp; Execution Logs</h3>
+          <h3>Sync &amp; Strategy Logs</h3>
           <div class="table-wrap">
             <table>
               <thead>
@@ -309,11 +303,11 @@
   <!-- Confirmation Modal -->
   <div id="confirmModal" class="modal hidden">
     <div class="modal-card">
-      <h3 id="modalTitle">Confirm Live Order Execution</h3>
-      <p id="modalBody">This will submit live orders to your Questrade account. Proceed?</p>
+      <h3 id="modalTitle">Confirm Strategy Run</h3>
+      <p id="modalBody">Run ensemble inference now to generate updated target allocations and buy/sell suggestions?</p>
       <div class="modal-actions">
         <button id="modalCancel" class="btn btn-ghost">Cancel</button>
-        <button id="modalConfirm" class="btn btn-danger">Confirm &amp; Submit</button>
+        <button id="modalConfirm" class="btn btn-primary">Confirm &amp; Run</button>
       </div>
     </div>
   </div>

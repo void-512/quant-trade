@@ -220,30 +220,6 @@ class QuestradeClient:
         )
         return list(data.get("candles", []))
 
-    async def place_order(
-        self,
-        account_id: str,
-        symbol_id: int,
-        quantity: float,
-        action: str,
-        order_type: str = "Market",
-        limit_price: float | None = None,
-        time_in_force: str = "Day",
-    ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "accountNumber": account_id,
-            "symbolId": int(symbol_id),
-            "quantity": round(float(quantity), 4),
-            "action": "Buy" if action.upper() == "BUY" else "Sell",
-            "orderType": order_type,
-            "timeInForce": time_in_force,
-            "primaryRoute": "AUTO",
-            "secondaryRoute": "AUTO",
-        }
-        if order_type == "Limit" and limit_price is not None:
-            payload["limitPrice"] = round(float(limit_price), 2)
-        return await self._request("POST", f"/v1/accounts/{account_id}/orders", json=payload)
-
     async def get_status(self, session: AsyncSession) -> dict[str, Any]:
         tok = (await get_setting(session, "questrade_refresh_token") or "").strip()
         acc = (await get_setting(session, "questrade_account_id") or "").strip()

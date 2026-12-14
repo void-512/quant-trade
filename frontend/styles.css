@@ -152,12 +152,6 @@ body {
   background: var(--surface-2);
 }
 
-.btn-danger {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
-}
-
 .btn-ghost {
   background: transparent;
 }
@@ -406,7 +400,7 @@ tbody tr:hover {
   font-weight: 700;
 }
 
-.badge-buy, .badge-open, .badge-live, .badge-ok {
+.badge-buy, .badge-open, .badge-ok {
   background: rgba(16, 185, 129, 0.16);
   color: var(--green);
 }
@@ -466,8 +460,7 @@ input[type="number"] {
   gap: 12px;
 }
 
-.day-checks label,
-.checkbox-inline label {
+.day-checks label {
   display: flex;
   align-items: center;
   gap: 6px;

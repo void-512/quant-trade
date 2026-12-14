@@ -99,7 +99,7 @@ class StrategyRun(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
     signal_date: Mapped[str] = mapped_column(String(16), default="")
-    status: Mapped[str] = mapped_column(String(24), default="EXECUTED")
+    status: Mapped[str] = mapped_column(String(24), default="COMPLETED")
     nav_usd: Mapped[float] = mapped_column(Float, default=0.0)
     conviction_equity_ratio: Mapped[float] = mapped_column(Float, default=0.0)
     sgov_allocation_usd: Mapped[float] = mapped_column(Float, default=0.0)
@@ -285,7 +285,6 @@ async def init_db() -> None:
             "schedule_days": "mon,thu",
             "schedule_time": "18:35",
             "schedule_timezone": "America/New_York",
-            "auto_execute": "false",
             "min_adj_usd": "2.50",
             "rebalance_count": "0",
             "startup_date": datetime.now(ZoneInfo("America/New_York")).date().isoformat(),

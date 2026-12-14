@@ -1,4 +1,4 @@
-"""APScheduler jobs for hourly Questrade/market sync and configurable strategy execution."""
+"""APScheduler jobs for hourly Questrade/market sync and configurable strategy runs."""
 from __future__ import annotations
 
 import json
@@ -286,18 +286,18 @@ async def run_scheduled_strategy() -> None:
     from app.strategy.executor import strategy_executor
 
     async with async_session_factory() as session:
-        auto_exec = (await get_setting(session, "auto_execute", "false") or "false").lower() == "true"
-        if not auto_exec:
+        try:
+            await strategy_executor.run_strategy(session)
+        except Exception as exc:
+            await session.rollback()
             session.add(
                 SyncLog(
                     source="STRATEGY_SCHEDULE",
-                    status="SKIPPED",
-                    message="Scheduled strategy execution skipped because auto-execute is disabled.",
+                    status="ERROR",
+                    message=f"{type(exc).__name__}: {exc}",
                 )
             )
             await session.commit()
-            return
-        await strategy_executor.run_strategy(session)
 
 
 class TradingScheduler:
@@ -329,7 +329,7 @@ class TradingScheduler:
         self._scheduler.add_job(
             run_scheduled_strategy,
             trigger=trigger,
-            id="strategy_execution",
+            id="strategy_run",
             replace_existing=True,
         )
 
@@ -343,7 +343,7 @@ class TradingScheduler:
             self._started = False
 
     def get_status(self) -> dict:
-        strat_job = self._scheduler.get_job("strategy_execution") if self._started else None
+        strat_job = self._scheduler.get_job("strategy_run") if self._started else None
         sync_job = self._scheduler.get_job("hourly_sync") if self._started else None
         return {
             "running": self._started,

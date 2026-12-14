@@ -86,7 +86,6 @@ class SettingsUpdateRequest(BaseModel):
     schedule_days: list[str] | None = None
     schedule_time: str | None = None
     schedule_timezone: str | None = None
-    auto_execute: bool | None = None
     min_adj_usd: float | None = Field(default=None, ge=0.0)
     questrade_account_id: str | None = None
     questrade_refresh_token: str | None = None
@@ -334,8 +333,8 @@ async def get_runs(
     }
 
 
-@router.post("/runs/execute-live")
-async def trigger_live_execution(session: AsyncSession = Depends(get_db)) -> dict:
+@router.post("/runs/run")
+async def trigger_strategy_run(session: AsyncSession = Depends(get_db)) -> dict:
     from app.strategy.executor import strategy_executor
 
     try:
@@ -363,7 +362,6 @@ async def get_settings_endpoint(session: AsyncSession = Depends(get_db)) -> dict
         "schedule_days": days_list,
         "schedule_time": all_cfg.get("schedule_time", "18:35"),
         "schedule_timezone": all_cfg.get("schedule_timezone", "America/New_York"),
-        "auto_execute": all_cfg.get("auto_execute", "false").lower() == "true",
         "min_adj_usd": float(all_cfg.get("min_adj_usd", "2.50")),
         "questrade_account_id": all_cfg.get("questrade_account_id", ""),
         "questrade": qt_status,
@@ -397,9 +395,6 @@ async def update_settings_endpoint(
         except Exception as exc:
             raise HTTPException(status_code=422, detail="Invalid IANA timezone") from exc
         await set_setting(session, "schedule_timezone", req.schedule_timezone.strip())
-
-    if req.auto_execute is not None:
-        await set_setting(session, "auto_execute", "true" if req.auto_execute else "false")
 
     if req.min_adj_usd is not None:
         await set_setting(session, "min_adj_usd", f"{req.min_adj_usd:.2f}")

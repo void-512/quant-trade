@@ -208,7 +208,7 @@ async function loadSuggestions() {
   const run = data.run;
   const body = document.getElementById("suggestionsBody");
   if (!run) {
-    body.innerHTML = `<tr><td colspan="9" class="muted">No strategy runs yet. Click "Execute Live" to run the strategy.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="9" class="muted">No strategy runs yet. Click "Run Strategy" to generate suggestions.</td></tr>`;
     return;
   }
 
@@ -216,8 +216,8 @@ async function loadSuggestions() {
     `Run #${run.id} | Signal Date: ${run.signal_date} | Conviction Equity: ${(run.conviction_equity_ratio * 100).toFixed(1)}% | SGOV Reserve: ${(run.sgov_weight * 100).toFixed(1)}% (${fmtUsd(run.sgov_allocation_usd)})`;
 
   const statusBadge = document.getElementById("suggStatusBadge");
-  statusBadge.textContent = run.status || "EXECUTED";
-  statusBadge.className = "badge badge-live";
+  statusBadge.textContent = run.status || "COMPLETED";
+  statusBadge.className = "badge badge-ok";
 
   body.innerHTML = (data.allocations || [])
     .map((a) => {
@@ -297,7 +297,6 @@ async function loadSettingsAndLogs() {
   document.getElementById("schedTime").value = cfg.schedule_time || "18:35";
   document.getElementById("schedTz").value = cfg.schedule_timezone || "America/New_York";
   document.getElementById("minAdjUsd").value = cfg.min_adj_usd ?? 2.5;
-  document.getElementById("autoExecToggle").checked = Boolean(cfg.auto_execute);
   document.getElementById("qtAccountId").value = cfg.questrade_account_id || "";
   document.getElementById("qtCredMeta").textContent =
     `API Server: ${cfg.questrade?.api_server || "--"} | Token Expires: ${cfg.questrade?.token_expires_at ? fmtDate(cfg.questrade.token_expires_at) : "--"}${cfg.questrade?.last_error ? ` | Error: ${cfg.questrade.last_error}` : ""}`;
@@ -309,7 +308,7 @@ async function loadSettingsAndLogs() {
         <td>#${r.id}</td>
         <td>${fmtDate(r.run_at)}</td>
         <td>${r.signal_date}</td>
-        <td><span class="badge badge-live">${r.status}</span></td>
+        <td><span class="badge badge-ok">${r.status}</span></td>
         <td>${r.active_equity_count}/20</td>
         <td>${r.orders_count}</td>
       </tr>`
@@ -393,24 +392,24 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  const execHandler = async () => {
+  const runStrategyHandler = async () => {
     closeConfirm();
     try {
-      const run = await api("/api/runs/execute-live", {
+      const run = await api("/api/runs/run", {
         method: "POST",
       });
-      showToast(`Live execution #${run.id}: ${run.notes || "Submitted"}`, "ok");
+      showToast(`Strategy run #${run.id}: ${run.notes || "Completed"}`, "ok");
       await refreshAll();
     } catch (err) {
       showToast(err.message, "err");
     }
   };
 
-  document.getElementById("btnExecLive").addEventListener("click", () => {
+  document.getElementById("btnRunStrategy").addEventListener("click", () => {
     openConfirm(
-      "Execute Fresh Live Strategy",
-      "Run ensemble inference now and submit live Market orders to Questrade?",
-      execHandler
+      "Run Strategy",
+      "Run ensemble inference now to generate updated target allocations and buy/sell suggestions?",
+      runStrategyHandler
     );
   });
 
@@ -466,10 +465,9 @@ document.addEventListener("DOMContentLoaded", () => {
           schedule_time: document.getElementById("schedTime").value,
           schedule_timezone: document.getElementById("schedTz").value,
           min_adj_usd: Number(document.getElementById("minAdjUsd").value),
-          auto_execute: document.getElementById("autoExecToggle").checked,
         }),
       });
-      showToast("Schedule & execution settings updated", "ok");
+      showToast("Strategy schedule settings updated", "ok");
       await refreshAll();
     } catch (err) {
       showToast(err.message, "err");

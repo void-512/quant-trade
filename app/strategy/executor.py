@@ -1,4 +1,4 @@
-"""Live strategy executor wiring inference, portfolio consolidation, Questrade orders, and SQLite."""
+"""Strategy runner wiring inference, portfolio consolidation, and SQLite persistence."""
 from __future__ import annotations
 
 import asyncio
@@ -18,11 +18,9 @@ from app.database import (
     StrategyRun,
     SyncLog,
     TargetAllocation,
-    Trade,
     Tranche,
     get_setting,
     set_setting,
-    utc_now,
 )
 from app.questrade_client import questrade_client
 from app.settings import get_settings
@@ -185,15 +183,21 @@ class StrategyExecutor:
                 }
             )
 
+            run_notes = (
+                f"Generated {len(plan['orders'])} suggested orders for manual review."
+                if plan["orders"]
+                else "No orders above minimum threshold."
+            )
             run = StrategyRun(
                 signal_date=plan["signal_date"],
-                status="EXECUTING",
+                status="COMPLETED",
                 nav_usd=plan["nav_usd"],
                 conviction_equity_ratio=plan["conviction_equity_ratio"],
                 sgov_allocation_usd=plan["sgov_allocation_usd"],
                 sgov_weight=plan["sgov_weight"],
                 active_equity_count=plan["active_equity_count"],
                 orders_count=len(plan["orders"]),
+                notes=run_notes,
             )
             session.add(run)
             await session.flush()
@@ -201,76 +205,21 @@ class StrategyExecutor:
             for alloc in plan["target_allocations"]:
                 session.add(TargetAllocation(run_id=run.id, **alloc))
 
-            exec_notes = await self._submit_orders(session, plan["orders"], source="STRATEGY_LIVE")
             await self._persist_tranches(session, plan["updated_tranches"], plan["next_rebalance_count"])
-            run.status = "EXECUTED"
-            run.notes = exec_notes
-            await self._record_live_snapshot(session, nav_usd, plan, source="STRATEGY_LIVE")
+            await self._record_snapshot(session, nav_usd, plan, source="STRATEGY_RUN")
 
             session.add(
                 SyncLog(
-                    source="STRATEGY_LIVE",
+                    source="STRATEGY_RUN",
                     status="OK",
-                    message=f"Run #{run.id} | Signal={run.signal_date} | Equities={run.active_equity_count}/20 | Orders={run.orders_count}",
+                    message=f"Run #{run.id} | Signal={run.signal_date} | Equities={run.active_equity_count}/20 | Suggestions={run.orders_count}",
                 )
             )
             await session.commit()
             await session.refresh(run)
             return run
 
-    async def _submit_orders(self, session: AsyncSession, orders: list[dict], source: str) -> str:
-        account_id = (await get_setting(session, "questrade_account_id") or "").strip()
-        refresh_tok = (await get_setting(session, "questrade_refresh_token") or "").strip()
-        if not (account_id and refresh_tok):
-            raise RuntimeError("Questrade credentials are not configured for live order submission.")
-
-        if not orders:
-            return "No orders above minimum threshold."
-
-        syms = [o["symbol"] for o in orders]
-        sym_ids = await questrade_client.resolve_symbol_ids(session, syms)
-        submitted = 0
-        failed = 0
-        now = utc_now()
-
-        for od in orders:
-            sym = od["symbol"]
-            sid = sym_ids.get(sym)
-            qty = float(od.get("est_shares", 0.0))
-            if not sid or qty <= 0:
-                failed += 1
-                continue
-            try:
-                resp = await questrade_client.place_order(
-                    account_id=account_id,
-                    symbol_id=sid,
-                    quantity=qty,
-                    action=od["action"],
-                    order_type="Market",
-                    time_in_force="Day",
-                )
-                order_id = str(resp.get("orderId") or (resp.get("orders") or [{}])[0].get("id") or "")
-                session.add(
-                    Trade(
-                        questrade_order_id=order_id or None,
-                        symbol=sym,
-                        action=od["action"],
-                        quantity=qty,
-                        price=float(od.get("ref_close", 0.0)),
-                        total_usd=float(od.get("usd_amount", 0.0)),
-                        commission=0.0,
-                        executed_at=now,
-                        source=source,
-                        status="SUBMITTED",
-                    )
-                )
-                submitted += 1
-            except Exception:
-                failed += 1
-
-        return f"Submitted {submitted} orders to Questrade ({failed} failed)."
-
-    async def _record_live_snapshot(self, session: AsyncSession, nav_usd: float, plan: dict, source: str) -> None:
+    async def _record_snapshot(self, session: AsyncSession, nav_usd: float, plan: dict, source: str) -> None:
         baseline_raw = await get_setting(session, "launch_baseline_nav_usd")
         baseline = float(baseline_raw) if baseline_raw else nav_usd
         cum_pnl = round(nav_usd - baseline, 2)
