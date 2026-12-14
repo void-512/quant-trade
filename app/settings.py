@@ -18,8 +18,6 @@ class AppSettings(BaseSettings):
         extra="ignore",
     )
 
-    iq_api_key: str | None = None
-    questrade_account_id: str | None = None
     login_pwd: str | None = None
     default_nav_usd: float = 2102.60
     host: str = "0.0.0.0"
@@ -33,16 +31,6 @@ class AppSettings(BaseSettings):
     @property
     def sqlite_url(self) -> str:
         return f"sqlite+aiosqlite:///{self.database_path.resolve()}"
-
-    @property
-    def effective_refresh_token(self) -> str | None:
-        tok = (self.iq_api_key or "").strip()
-        return tok or None
-
-    @property
-    def effective_account_id(self) -> str | None:
-        acc = (self.questrade_account_id or "").strip()
-        return acc or None
 
     @property
     def effective_login_pwd(self) -> str | None:

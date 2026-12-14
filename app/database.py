@@ -279,7 +279,6 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
-    settings = get_settings()
     async with async_session_factory() as session:
         defaults = {
             "schedule_days": "mon,thu",
@@ -295,25 +294,6 @@ async def init_db() -> None:
             existing = await session.get(AppSetting, k)
             if existing is None:
                 session.add(AppSetting(key=k, value=v))
-
-        env_acc = settings.effective_account_id
-        if env_acc:
-            cur_acc = await get_setting(session, "questrade_account_id")
-            seed_acc = await get_setting(session, "env_questrade_account_id_seed")
-            if not cur_acc or seed_acc != env_acc:
-                await set_setting(session, "questrade_account_id", env_acc)
-                await set_setting(session, "env_questrade_account_id_seed", env_acc)
-
-        env_tok = settings.effective_refresh_token
-        if env_tok:
-            cur_tok = await get_setting(session, "questrade_refresh_token")
-            seed_tok = await get_setting(session, "env_iq_api_key_seed")
-            if not cur_tok or seed_tok != env_tok:
-                await set_setting(session, "questrade_refresh_token", env_tok)
-                await set_setting(session, "env_iq_api_key_seed", env_tok)
-                await set_setting(session, "questrade_access_token", "")
-                await set_setting(session, "questrade_token_expires_at", "")
-                await set_setting(session, "questrade_last_error", "")
 
         await session.commit()
 
