@@ -40,7 +40,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Quant Trade — Equity Ranking & Questrade Execution",
+    title="Quant Trade — Questrade TFSA",
     version="1.0.0",
     lifespan=lifespan,
 )
