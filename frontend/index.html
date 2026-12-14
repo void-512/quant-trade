@@ -72,17 +72,17 @@
         <div id="kpiReservePct" class="kpi-sub">-</div>
       </article>
       <article class="kpi-card">
-        <div class="kpi-label">Open Positions</div>
-        <div id="kpiOpenCount" class="kpi-value">-</div>
-        <div id="kpiConvictionRatio" class="kpi-sub">Conviction Equity: -</div>
+        <div class="kpi-label">Slot Utilization</div>
+        <div id="kpiSlotsActive" class="kpi-value">-</div>
+        <div id="kpiNextBudget" class="kpi-sub">Next Set Budget: -</div>
       </article>
     </section>
 
     <!-- Navigation Tabs -->
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="overview">Capital Overview</button>
-      <button class="tab" data-tab="suggestions">Buy Suggestions (Top 20)</button>
-      <button class="tab" data-tab="lifecycle">Portfolio Lifecycle</button>
+      <button class="tab" data-tab="suggestions">Today's Suggestions</button>
+      <button class="tab" data-tab="lifecycle">Tracked Lots</button>
       <button class="tab" data-tab="settings">Settings &amp; Run Logs</button>
     </nav>
 
@@ -119,11 +119,15 @@
           </div>
           <div class="tranche-box">
             <div class="tranche-head">
-              <span>16-Tranche Schedule Ramp</span>
-              <strong id="trancheText">0 / 16 active</strong>
+              <span>Slot Utilization (16-Set Rolling)</span>
+              <strong id="trancheText">0 / 16 sets active</strong>
             </div>
             <div class="tranche-track">
               <div id="trancheFill" class="tranche-fill" style="width: 0%"></div>
+            </div>
+            <div class="slot-meta">
+              <span>Deployable Cash: <strong id="slotDeployableCash">-</strong></span>
+              <span>Next Set Budget: <strong id="slotNextBudget">-</strong></span>
             </div>
           </div>
         </div>
@@ -137,46 +141,65 @@
       </div>
     </section>
 
-    <!-- Tab 2: Buy Suggestions -->
+    <!-- Tab 2: Today's Suggestions -->
     <section id="tab-suggestions" class="tab-panel">
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Top 20 Strategy Allocations &amp; Order Deltas</h2>
-            <p id="suggMeta" class="card-sub">Signal Date: - | Conviction Equity: - | SGOV Reserve: -</p>
+            <h2>Today's Actionable Suggestions</h2>
+            <p id="suggMeta" class="card-sub">Valid For: - | Active Slots: - | Deployable Cash: - | Next Set Budget: -</p>
           </div>
           <div class="header-actions">
             <span id="suggStatusBadge" class="badge badge-hold">-</span>
           </div>
         </div>
+
+        <h3 class="sub-heading">BUY Suggestions <span class="muted small-text">(1-trading-day window; expires after market close)</span></h3>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Rank</th>
                 <th>Symbol</th>
-                <th>Score / Z</th>
-                <th>Target Wt %</th>
-                <th>Target Alloc</th>
-                <th>Current Pos</th>
-                <th>Order Delta</th>
-                <th>Action</th>
-                <th>Reason</th>
+                <th>Set #</th>
+                <th>Filled / Target</th>
+                <th>Ref Price</th>
+                <th>Target USD</th>
+                <th>Status</th>
               </tr>
             </thead>
-            <tbody id="suggestionsBody"></tbody>
+            <tbody id="buySuggestionsBody"></tbody>
+          </table>
+        </div>
+
+        <h3 class="sub-heading sub-heading-spaced">SELL Suggestions <span class="muted small-text">(matured 40-trading-day lots; persistent until filled)</span></h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Lot / Set</th>
+                <th>Remaining</th>
+                <th>Filled / Target</th>
+                <th>Entry Date</th>
+                <th>Target Sell Date</th>
+                <th>Days Held</th>
+                <th>Ref Price</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="sellSuggestionsBody"></tbody>
           </table>
         </div>
       </div>
     </section>
 
-    <!-- Tab 3: Portfolio Lifecycle -->
+    <!-- Tab 3: Tracked Lots -->
     <section id="tab-lifecycle" class="tab-panel">
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Portfolio Lifecycle (Buy-In to Sell-Out)</h2>
-            <p class="card-sub">Every equity and cash ETF position tracked from entry through exit</p>
+            <h2>Tracked Lots (40-Trading-Day Holding)</h2>
+            <p class="card-sub">Execution-confirmed Questrade fills tracked from entry through 40-trading-day exit</p>
           </div>
           <div class="header-actions">
             <div id="lifecyclePills" class="summary-pills"></div>
@@ -192,14 +215,14 @@
             <thead>
               <tr>
                 <th>Symbol</th>
+                <th>Set #</th>
                 <th>Status</th>
+                <th>Shares (Rem / Init)</th>
                 <th>Entry Date</th>
-                <th>Avg Entry</th>
-                <th>Current / Exit</th>
-                <th>Shares</th>
-                <th>Days</th>
-                <th>Tranche Wt</th>
-                <th>P&amp;L ($ / %)</th>
+                <th>Target Sell Date</th>
+                <th>Days Rem</th>
+                <th>Entry / Live</th>
+                <th>Unrealized P&amp;L</th>
               </tr>
             </thead>
             <tbody id="positionsBody"></tbody>

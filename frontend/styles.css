@@ -323,6 +323,38 @@ body {
   background: linear-gradient(90deg, var(--primary), var(--green));
 }
 
+.slot-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.sub-heading {
+  font-size: 0.92rem;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.sub-heading-spaced {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.badge-partial {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--amber);
+}
+
+.badge-pending {
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--primary);
+}
+
 .run-summary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(120px, 1fr));

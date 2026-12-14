@@ -136,6 +136,12 @@ async function loadDashboard() {
   const snap = d.latest_snapshot;
   const run = d.latest_run;
 
+  const slots = d.slots || {};
+  const trActive = Number(slots.active_sets || 0);
+  const trMax = Number(slots.k_tranches || 16);
+  const deployableCash = slots.deployable_cash_usd;
+  const nextBudget = slots.next_set_budget_usd;
+
   const retEl = document.getElementById("kpiReturnDollar");
   if (snap) {
     const navUsd = Number(snap.nav_usd || 0);
@@ -155,8 +161,6 @@ async function loadDashboard() {
 
     document.getElementById("kpiReserveUsd").textContent = fmtUsd(reserve);
     document.getElementById("kpiReservePct").textContent = navUsd > 0 ? `${reservePct.toFixed(1)}% of NAV` : "-";
-
-    document.getElementById("kpiOpenCount").textContent = `${snap.open_positions_count || 0} / 20`;
   } else {
     document.getElementById("kpiNavUsd").textContent = "-";
     document.getElementById("kpiNavCad").textContent = "-";
@@ -165,12 +169,11 @@ async function loadDashboard() {
     document.getElementById("kpiReturnPct").textContent = "-";
     document.getElementById("kpiReserveUsd").textContent = "-";
     document.getElementById("kpiReservePct").textContent = "-";
-    document.getElementById("kpiOpenCount").textContent = "-";
   }
 
-  document.getElementById("kpiConvictionRatio").textContent = run
-    ? `Conviction Equity: ${(Number(run.conviction_equity_ratio || 0) * 100).toFixed(1)}%`
-    : "Conviction Equity: -";
+  document.getElementById("kpiSlotsActive").textContent = `${trActive} / ${trMax}`;
+  document.getElementById("kpiNextBudget").textContent =
+    nextBudget != null ? `Next Set Budget: ${fmtUsd(nextBudget)}` : "Next Set Budget: -";
 
   // Header status badges
   const qtBadge = document.getElementById("qtBadge");
@@ -205,10 +208,12 @@ async function loadDashboard() {
     document.getElementById("compCashText").textContent = "-";
   }
 
-  const trActive = d.tranches?.active_count || 0;
-  const trMax = d.tranches?.k_tranches || 16;
-  document.getElementById("trancheText").textContent = `${trActive} / ${trMax} active`;
+  document.getElementById("trancheText").textContent = `${trActive} / ${trMax} sets active`;
   document.getElementById("trancheFill").style.width = `${Math.min(100, (trActive / trMax) * 100)}%`;
+  document.getElementById("slotDeployableCash").textContent =
+    deployableCash != null ? fmtUsd(deployableCash) : "-";
+  document.getElementById("slotNextBudget").textContent =
+    nextBudget != null ? fmtUsd(nextBudget) : "-";
 
   // Latest run summary
   const sumEl = document.getElementById("latestRunSummary");
@@ -227,91 +232,114 @@ async function loadDashboard() {
   renderCapitalChart();
 }
 
+function suggBadgeClass(status) {
+  if (status === "ACCEPTED") return "badge-ok";
+  if (status === "PARTIAL") return "badge-partial";
+  if (status === "EXPIRED") return "badge-closed";
+  return "badge-pending";
+}
+
 async function loadSuggestions() {
   const data = await api("/api/suggestions");
-  const run = data.run;
-  const body = document.getElementById("suggestionsBody");
+  const slots = data.slots || {};
+  const buyRows = data.buy || [];
+  const sellRows = data.sell || [];
   const statusBadge = document.getElementById("suggStatusBadge");
-  if (!run) {
-    document.getElementById("suggMeta").textContent =
-      "Signal Date: - | Conviction Equity: - | SGOV Reserve: -";
-    statusBadge.textContent = "-";
-    statusBadge.className = "badge badge-hold";
-    body.innerHTML = `<tr><td colspan="9" class="muted">No strategy runs yet. Click "Run Strategy" to generate suggestions.</td></tr>`;
-    return;
+
+  const cashTxt = slots.deployable_cash_usd != null ? fmtUsd(slots.deployable_cash_usd) : "-";
+  const budgetTxt = slots.next_set_budget_usd != null ? fmtUsd(slots.next_set_budget_usd) : "-";
+  document.getElementById("suggMeta").textContent =
+    `Valid For: ${data.valid_for_date || "-"} | Active Slots: ${slots.active_sets || 0} / ${slots.k_tranches || 16} | Deployable Cash: ${cashTxt} | Next Set Budget: ${budgetTxt}`;
+
+  statusBadge.textContent = `${buyRows.length} BUY · ${sellRows.length} SELL`;
+  statusBadge.className = buyRows.length || sellRows.length ? "badge badge-ok" : "badge badge-hold";
+
+  const buyBody = document.getElementById("buySuggestionsBody");
+  if (!buyRows.length) {
+    buyBody.innerHTML = `<tr><td colspan="6" class="muted">No active BUY suggestions for ${data.valid_for_date || "today"}.</td></tr>`;
+  } else {
+    buyBody.innerHTML = buyRows
+      .map(
+        (b) => `
+        <tr>
+          <td><strong>${b.symbol}</strong><div class="muted small-text">${b.sector}</div></td>
+          <td>#${b.tranche_set_id ?? "-"}</td>
+          <td><strong>${b.filled_shares}</strong> / ${b.target_shares} sh</td>
+          <td>${fmtUsd(b.ref_price)}</td>
+          <td>${fmtUsd(b.target_usd)}</td>
+          <td><span class="badge ${suggBadgeClass(b.status)}">${b.status}</span></td>
+        </tr>`
+      )
+      .join("");
   }
 
-  document.getElementById("suggMeta").textContent =
-    `Run #${run.id} | Signal Date: ${run.signal_date} | Conviction Equity: ${(run.conviction_equity_ratio * 100).toFixed(1)}% | SGOV Reserve: ${(run.sgov_weight * 100).toFixed(1)}% (${fmtUsd(run.sgov_allocation_usd)})`;
-
-  statusBadge.textContent = run.status || "COMPLETED";
-  statusBadge.className = "badge badge-ok";
-
-  body.innerHTML = (data.allocations || [])
-    .map((a) => {
-      const wtPct = (Number(a.target_weight || 0) * 100).toFixed(2);
-      const fillPct = a.is_cash_etf ? Math.min(100, Number(wtPct)) : Math.min(100, (Number(wtPct) / 5.0) * 100);
-      const actClass = a.action === "BUY" ? "badge-buy" : a.action === "SELL" ? "badge-sell" : "badge-hold";
-      const deltaCls = a.delta_usd > 0 ? "pos-green" : a.delta_usd < 0 ? "neg-red" : "";
-      return `
+  const sellBody = document.getElementById("sellSuggestionsBody");
+  if (!sellRows.length) {
+    sellBody.innerHTML = `<tr><td colspan="9" class="muted">No matured 40-trading-day lots due for exit.</td></tr>`;
+  } else {
+    sellBody.innerHTML = sellRows
+      .map(
+        (s) => `
         <tr>
-          <td>${a.is_cash_etf ? "CASH" : a.rank === 0 ? "EXIT" : `#${a.rank}`}</td>
-          <td><strong>${a.symbol}</strong><div class="muted small-text">${a.sector}</div></td>
-          <td>${a.is_cash_etf ? "-" : `${Number(a.ensemble_score).toFixed(3)} / Z=${Number(a.z_score).toFixed(2)}`}</td>
-          <td class="wt-bar-cell">
-            <strong>${wtPct}%</strong>
-            <div class="wt-track"><div class="wt-fill" style="width:${fillPct}%"></div></div>
-          </td>
-          <td>${fmtUsd(a.target_usd)}<div class="muted small-text">${Number(a.target_shares).toFixed(3)} sh</div></td>
-          <td>${fmtUsd(a.current_usd)}<div class="muted small-text">${Number(a.current_shares).toFixed(3)} sh</div></td>
-          <td class="${deltaCls}">${a.delta_usd >= 0 ? "+" : ""}${fmtUsd(a.delta_usd)}<div class="muted small-text">${Number(a.delta_shares).toFixed(3)} sh</div></td>
-          <td><span class="badge ${actClass}">${a.action}</span></td>
-          <td class="muted">${a.reason}</td>
-        </tr>
-      `;
-    })
-    .join("");
+          <td><strong>${s.symbol}</strong><div class="muted small-text">${s.sector}</div></td>
+          <td>Lot #${s.lot_id ?? "-"} · Set #${s.tranche_set_id ?? "-"}</td>
+          <td><strong>${s.remaining_shares}</strong> sh</td>
+          <td>${s.filled_shares} / ${s.target_shares} sh</td>
+          <td>${s.entry_date}</td>
+          <td>${s.target_sell_date}</td>
+          <td>${s.trading_days_held}d</td>
+          <td>${fmtUsd(s.ref_price)}</td>
+          <td><span class="badge ${suggBadgeClass(s.status)}">${s.status}</span></td>
+        </tr>`
+      )
+      .join("");
+  }
 }
 
 async function loadPositions() {
-  const data = await api(`/api/positions?status=${state.posFilter}`);
+  const data = await api(`/api/lots?status=${state.posFilter}`);
   const s = data.summary || {};
   const hasOpen = Number(s.open_count || 0) > 0;
-  const hasClosed = Number(s.closed_count || 0) > 0;
   document.getElementById("lifecyclePills").innerHTML = `
-    <span class="pill">Open: ${s.open_count || 0}</span>
+    <span class="pill">Open Lots: ${s.open_count || 0}</span>
+    <span class="pill ${Number(s.matured_count || 0) > 0 ? "pill-warn" : ""}">Matured: ${s.matured_count || 0}</span>
     <span class="pill">Closed: ${s.closed_count || 0}</span>
     <span class="pill ${hasOpen ? (s.total_unrealized_pnl_usd >= 0 ? "pill-ok" : "pill-warn") : ""}">Unrealized: ${hasOpen ? fmtUsd(s.total_unrealized_pnl_usd) : "-"}</span>
-    <span class="pill">Realized: ${hasClosed ? fmtUsd(s.total_realized_pnl_usd) : "-"}</span>
   `;
 
   const body = document.getElementById("positionsBody");
-  const rows = data.positions || [];
+  const rows = data.lots || [];
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="9" class="muted">No positions recorded yet.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="9" class="muted">No execution-confirmed lots recorded yet.</td></tr>`;
     return;
   }
 
   body.innerHTML = rows
-    .map((p) => {
-      const isOpen = p.status === "OPEN";
-      const pnlUsd = isOpen ? p.unrealized_pnl_usd : p.realized_pnl_usd;
-      const pnlPct = isOpen ? p.unrealized_pnl_pct : p.realized_pnl_pct;
-      const pnlCls = pnlUsd >= 0 ? "pos-green" : "neg-red";
-      const curOrExit = isOpen
-        ? `${fmtUsd(p.current_price)} (Live)`
-        : `${fmtUsd(p.exit_price)} · ${fmtDate(p.sell_out_at)}`;
+    .map((lot) => {
+      const isOpen = lot.status === "OPEN";
+      const pnlCls = lot.unrealized_pnl_usd >= 0 ? "pos-green" : "neg-red";
+      const daysLabel = isOpen
+        ? lot.is_matured
+          ? `<span class="badge badge-sell">MATURED</span>`
+          : `${lot.trading_days_remaining}d`
+        : "0d";
+      const pxCell = isOpen
+        ? `${fmtUsd(lot.entry_price)} → ${fmtUsd(lot.current_price)}`
+        : fmtUsd(lot.entry_price);
+      const pnlCell = isOpen
+        ? `${lot.unrealized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(lot.unrealized_pnl_usd)} (${fmtPct(lot.unrealized_pnl_pct)})`
+        : "-";
       return `
         <tr>
-          <td><strong>${p.symbol}</strong><div class="muted small-text">${p.sector}</div></td>
-          <td><span class="badge ${isOpen ? "badge-open" : "badge-closed"}">${p.status}</span></td>
-          <td>${fmtDate(p.buy_in_at)}</td>
-          <td>${fmtUsd(p.avg_entry_price)}</td>
-          <td>${curOrExit}</td>
-          <td>${Number(isOpen ? p.current_shares : p.total_shares_bought).toFixed(3)}</td>
-          <td>${p.holding_days}d</td>
-          <td>${(Number(p.active_tranche_weight || 0) * 100).toFixed(2)}%</td>
-          <td class="${pnlCls}">${pnlUsd >= 0 ? "+" : ""}${fmtUsd(pnlUsd)} (${fmtPct(pnlPct)})</td>
+          <td><strong>${lot.symbol}</strong><div class="muted small-text">${lot.sector}</div></td>
+          <td>#${lot.set_id}</td>
+          <td><span class="badge ${isOpen ? "badge-open" : "badge-closed"}">${lot.status}</span></td>
+          <td><strong>${lot.remaining_shares}</strong> / ${lot.initial_shares}</td>
+          <td>${lot.entry_date}</td>
+          <td>${lot.target_sell_date}</td>
+          <td>${daysLabel}</td>
+          <td>${pxCell}</td>
+          <td class="${isOpen ? pnlCls : "muted"}">${pnlCell}</td>
         </tr>
       `;
     })

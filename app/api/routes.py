@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
@@ -19,21 +19,22 @@ from app.auth import (
 )
 from app.database import (
     CapitalSnapshot,
+    DailySuggestion,
     Position,
     StrategyRun,
     SyncLog,
-    TargetAllocation,
     Trade,
-    Tranche,
+    TrancheLot,
     get_all_settings,
     get_db,
+    get_sector_map,
     get_setting,
     set_setting,
 )
 from app.questrade_client import QuestradeAuthError, questrade_client
-from app.scheduler import sync_account_and_market, trading_scheduler
+from app.scheduler import compute_slot_utilization, sync_account_and_market, trading_scheduler
 from app.settings import get_settings
-from app.strategy.config import load_strategy_config
+from app.trading_calendar import resolve_valid_trading_date, trading_days_between
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 router = APIRouter(prefix="/api", tags=["trading"], dependencies=[Depends(require_auth)])
@@ -91,8 +92,8 @@ class SettingsUpdateRequest(BaseModel):
     questrade_refresh_token: str | None = None
 
 
-def _serialize_run(run: StrategyRun, include_allocations: bool = False) -> dict:
-    out = {
+def _serialize_run(run: StrategyRun) -> dict:
+    return {
         "id": run.id,
         "run_at": run.run_at.isoformat() if run.run_at else None,
         "signal_date": run.signal_date,
@@ -105,34 +106,6 @@ def _serialize_run(run: StrategyRun, include_allocations: bool = False) -> dict:
         "orders_count": run.orders_count,
         "notes": run.notes,
     }
-    if include_allocations:
-        allocs = sorted(
-            run.allocations,
-            key=lambda a: (1 if a.is_cash_etf else (2 if a.rank == 0 else 0), a.rank),
-        )
-        out["allocations"] = [
-            {
-                "id": a.id,
-                "rank": a.rank,
-                "symbol": a.symbol,
-                "sector": a.sector,
-                "is_cash_etf": a.is_cash_etf,
-                "ensemble_score": a.ensemble_score,
-                "z_score": a.z_score,
-                "target_weight": a.target_weight,
-                "target_usd": a.target_usd,
-                "target_shares": a.target_shares,
-                "current_usd": a.current_usd,
-                "current_shares": a.current_shares,
-                "ref_price": a.ref_price,
-                "delta_usd": a.delta_usd,
-                "delta_shares": a.delta_shares,
-                "action": a.action,
-                "reason": a.reason,
-            }
-            for a in allocs
-        ]
-    return out
 
 
 @router.get("/dashboard")
@@ -145,8 +118,7 @@ async def get_dashboard(session: AsyncSession = Depends(get_db)) -> dict:
     baseline_raw = await get_setting(session, "launch_baseline_nav_usd")
     baseline_nav = float(baseline_raw) if baseline_raw else (latest_snap.nav_usd if latest_snap else None)
 
-    tranche_cnt = (await session.execute(select(func.count(Tranche.id)))).scalar_one()
-    cfg = load_strategy_config()
+    slots = await compute_slot_utilization(session)
 
     latest_run = (
         await session.execute(select(StrategyRun).order_by(desc(StrategyRun.run_at)).limit(1))
@@ -172,10 +144,7 @@ async def get_dashboard(session: AsyncSession = Depends(get_db)) -> dict:
             else None
         ),
         "baseline_nav_usd": baseline_nav,
-        "tranches": {
-            "active_count": tranche_cnt,
-            "k_tranches": int(cfg.get("k_tranches", 16)),
-        },
+        "slots": slots,
         "capital_history": [
             {
                 "recorded_at": s.recorded_at.isoformat(),
@@ -189,7 +158,7 @@ async def get_dashboard(session: AsyncSession = Depends(get_db)) -> dict:
             }
             for s in snaps[-500:]
         ],
-        "latest_run": _serialize_run(latest_run, include_allocations=False) if latest_run else None,
+        "latest_run": _serialize_run(latest_run) if latest_run else None,
         "questrade": qt_status,
         "scheduler": sched_status,
     }
@@ -295,24 +264,161 @@ async def get_trades(
 
 
 @router.get("/suggestions")
-async def get_suggestions(
-    run_id: int | None = Query(default=None),
+async def get_suggestions(session: AsyncSession = Depends(get_db)) -> dict:
+    current_trading_date = resolve_valid_trading_date()
+    slots = await compute_slot_utilization(session)
+    sector_map = await get_sector_map(session)
+
+    buy_rows = (
+        await session.execute(
+            select(DailySuggestion)
+            .where(
+                DailySuggestion.side == "BUY",
+                DailySuggestion.valid_for_date == current_trading_date,
+                DailySuggestion.status != "EXPIRED",
+            )
+            .order_by(DailySuggestion.id.asc())
+        )
+    ).scalars().all()
+
+    sell_rows = (
+        await session.execute(
+            select(DailySuggestion, TrancheLot)
+            .join(TrancheLot, DailySuggestion.lot_id == TrancheLot.id)
+            .where(
+                DailySuggestion.side == "SELL",
+                or_(
+                    DailySuggestion.status.in_(["PENDING", "PARTIAL"]),
+                    DailySuggestion.valid_for_date == current_trading_date,
+                ),
+            )
+            .order_by(TrancheLot.target_sell_date.asc(), DailySuggestion.id.asc())
+        )
+    ).all()
+
+    return {
+        "valid_for_date": current_trading_date.isoformat(),
+        "slots": slots,
+        "buy": [
+            {
+                "id": s.id,
+                "tranche_set_id": s.tranche_set_id,
+                "symbol": s.symbol,
+                "sector": sector_map.get(s.symbol, "Unknown"),
+                "valid_for_date": s.valid_for_date.isoformat(),
+                "target_shares": s.target_shares,
+                "filled_shares": s.filled_shares,
+                "ref_price": s.ref_price,
+                "target_usd": s.target_usd,
+                "status": s.status,
+            }
+            for s in buy_rows
+        ],
+        "sell": [
+            {
+                "id": s.id,
+                "tranche_set_id": s.tranche_set_id,
+                "lot_id": s.lot_id,
+                "symbol": s.symbol,
+                "sector": sector_map.get(s.symbol, "Unknown"),
+                "valid_for_date": s.valid_for_date.isoformat(),
+                "target_shares": s.target_shares,
+                "filled_shares": s.filled_shares,
+                "remaining_shares": lot.remaining_shares,
+                "entry_date": lot.entry_date.isoformat(),
+                "target_sell_date": lot.target_sell_date.isoformat(),
+                "trading_days_held": max(0, trading_days_between(lot.entry_date, current_trading_date)),
+                "ref_price": s.ref_price,
+                "target_usd": s.target_usd,
+                "status": s.status,
+            }
+            for s, lot in sell_rows
+        ],
+    }
+
+
+@router.get("/lots")
+async def get_lots(
+    status: str = Query(default="all", pattern="^(all|open|closed)$"),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    if run_id is not None:
-        run = await session.get(StrategyRun, run_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail="Strategy run not found")
-    else:
-        run = (
-            await session.execute(select(StrategyRun).order_by(desc(StrategyRun.run_at)).limit(1))
-        ).scalar_one_or_none()
+    current_trading_date = resolve_valid_trading_date()
+    stmt = select(TrancheLot)
+    if status == "open":
+        stmt = stmt.where(TrancheLot.status == "OPEN")
+    elif status == "closed":
+        stmt = stmt.where(TrancheLot.status == "CLOSED")
 
-    if run is None:
-        return {"run": None, "allocations": []}
+    rows = (await session.execute(stmt)).scalars().all()
+    rows.sort(
+        key=lambda lot: (
+            0 if lot.status == "OPEN" else 1,
+            lot.target_sell_date.toordinal() if lot.status == "OPEN" else -lot.target_sell_date.toordinal(),
+            lot.id if lot.status == "OPEN" else -lot.id,
+        )
+    )
 
-    data = _serialize_run(run, include_allocations=True)
-    return {"run": {k: v for k, v in data.items() if k != "allocations"}, "allocations": data["allocations"]}
+    open_pos_rows = (
+        await session.execute(select(Position).where(Position.status == "OPEN"))
+    ).scalars().all()
+    live_px = {p.symbol: float(p.current_price) for p in open_pos_rows if p.current_price and p.current_price > 0}
+    sector_map = await get_sector_map(session)
+
+    lots_out: list[dict] = []
+    open_count = 0
+    closed_count = 0
+    matured_count = 0
+    total_unrealized = 0.0
+
+    for lot in rows:
+        is_open = lot.status == "OPEN"
+        cur_px = live_px.get(lot.symbol, lot.entry_price)
+        days_held = max(0, trading_days_between(lot.entry_date, current_trading_date))
+        days_rem = max(0, trading_days_between(current_trading_date, lot.target_sell_date)) if is_open else 0
+        is_matured = is_open and lot.target_sell_date <= current_trading_date
+        mkt_val = round(lot.remaining_shares * cur_px, 2) if is_open else 0.0
+        cost_rem = lot.remaining_shares * lot.entry_price
+        unr_pnl = round((cur_px - lot.entry_price) * lot.remaining_shares, 2) if is_open else 0.0
+        unr_pct = round((unr_pnl / cost_rem * 100.0), 2) if (is_open and cost_rem > 0) else 0.0
+
+        if is_open:
+            open_count += 1
+            total_unrealized += unr_pnl
+            if is_matured:
+                matured_count += 1
+        else:
+            closed_count += 1
+
+        lots_out.append({
+            "id": lot.id,
+            "set_id": lot.tranche_set_id,
+            "symbol": lot.symbol,
+            "sector": sector_map.get(lot.symbol, "Unknown"),
+            "initial_shares": lot.initial_shares,
+            "remaining_shares": lot.remaining_shares,
+            "entry_price": round(lot.entry_price, 4),
+            "current_price": round(cur_px, 4),
+            "entry_date": lot.entry_date.isoformat(),
+            "target_sell_date": lot.target_sell_date.isoformat(),
+            "status": lot.status,
+            "trading_days_held": days_held,
+            "trading_days_remaining": days_rem,
+            "is_matured": is_matured,
+            "market_value_usd": mkt_val,
+            "unrealized_pnl_usd": unr_pnl,
+            "unrealized_pnl_pct": unr_pct,
+        })
+
+    return {
+        "summary": {
+            "total_count": len(lots_out),
+            "open_count": open_count,
+            "closed_count": closed_count,
+            "matured_count": matured_count,
+            "total_unrealized_pnl_usd": round(total_unrealized, 2),
+        },
+        "lots": lots_out,
+    }
 
 
 @router.get("/runs")
@@ -323,7 +429,7 @@ async def get_runs(
     runs = (await session.execute(select(StrategyRun).order_by(desc(StrategyRun.run_at)).limit(limit))).scalars().all()
     logs = (await session.execute(select(SyncLog).order_by(desc(SyncLog.created_at)).limit(limit))).scalars().all()
     return {
-        "strategy_runs": [_serialize_run(r, include_allocations=False) for r in runs],
+        "strategy_runs": [_serialize_run(r) for r in runs],
         "sync_logs": [
             {
                 "id": l.id,
@@ -343,7 +449,7 @@ async def trigger_strategy_run(session: AsyncSession = Depends(get_db)) -> dict:
 
     try:
         run = await strategy_executor.run_strategy(session)
-        return _serialize_run(run, include_allocations=True)
+        return _serialize_run(run)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
