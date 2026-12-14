@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import func, select
 
 from app.database import (
@@ -307,16 +306,24 @@ class TradingScheduler:
 
     def start(self, days: str = "mon,thu", time_hhmm: str = "18:35", tz: str = "America/New_York") -> None:
         if not self._started:
-            self._scheduler.add_job(
-                sync_account_and_market,
-                trigger=IntervalTrigger(hours=1),
-                id="hourly_sync",
-                replace_existing=True,
-                kwargs={"source": "HOURLY_SYNC"},
-            )
+            self._configure_sync_job(tz)
             self._configure_strategy_job(days, time_hhmm, tz)
             self._scheduler.start()
             self._started = True
+
+    def _configure_sync_job(self, tz: str) -> None:
+        trigger = CronTrigger(
+            minute=0,
+            second=0,
+            timezone=ZoneInfo(tz),
+        )
+        self._scheduler.add_job(
+            sync_account_and_market,
+            trigger=trigger,
+            id="hourly_sync",
+            replace_existing=True,
+            kwargs={"source": "HOURLY_SYNC"},
+        )
 
     def _configure_strategy_job(self, days: str, time_hhmm: str, tz: str) -> None:
         hour_s, min_s = time_hhmm.split(":")
@@ -335,6 +342,7 @@ class TradingScheduler:
 
     def reschedule_strategy(self, days: str, time_hhmm: str, tz: str) -> None:
         if self._started:
+            self._configure_sync_job(tz)
             self._configure_strategy_job(days, time_hhmm, tz)
 
     def stop(self) -> None:
