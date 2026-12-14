@@ -15,7 +15,7 @@ const fmtPct = (v) => {
 };
 
 const fmtDate = (iso) => {
-  if (!iso) return "--";
+  if (!iso) return "-";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 };
@@ -133,29 +133,44 @@ function renderCapitalChart() {
 
 async function loadDashboard() {
   const d = await api("/api/dashboard");
-  const snap = d.latest_snapshot || {};
-  const navUsd = Number(snap.nav_usd || 0);
-  const navCad = Number(snap.nav_cad || 0);
-  const pnl = Number(snap.cumulative_pnl_usd || 0);
-  const retPct = Number(snap.cumulative_return_pct || 0);
-  const reserve = Number(snap.cash_usd || 0) + Number(snap.sgov_value_usd || 0);
-  const reservePct = navUsd > 0 ? (reserve / navUsd) * 100 : 0;
-
-  document.getElementById("kpiNavUsd").textContent = fmtUsd(navUsd);
-  document.getElementById("kpiNavCad").textContent = `CAD ${fmtUsd(navCad)}`;
+  const snap = d.latest_snapshot;
+  const run = d.latest_run;
 
   const retEl = document.getElementById("kpiReturnDollar");
-  retEl.textContent = `${pnl >= 0 ? "+" : ""}${fmtUsd(pnl)}`;
-  retEl.className = `kpi-value ${pnl >= 0 ? "pos-green" : "neg-red"}`;
-  document.getElementById("kpiReturnPct").textContent = `${fmtPct(retPct)} vs launch (${fmtUsd(d.baseline_nav_usd)})`;
+  if (snap) {
+    const navUsd = Number(snap.nav_usd || 0);
+    const navCad = Number(snap.nav_cad || 0);
+    const pnl = Number(snap.cumulative_pnl_usd || 0);
+    const retPct = Number(snap.cumulative_return_pct || 0);
+    const reserve = Number(snap.cash_usd || 0) + Number(snap.sgov_value_usd || 0);
+    const reservePct = navUsd > 0 ? (reserve / navUsd) * 100 : 0;
 
-  document.getElementById("kpiReserveUsd").textContent = fmtUsd(reserve);
-  document.getElementById("kpiReservePct").textContent = `${reservePct.toFixed(1)}% of NAV`;
+    document.getElementById("kpiNavUsd").textContent = fmtUsd(navUsd);
+    document.getElementById("kpiNavCad").textContent = `CAD ${fmtUsd(navCad)}`;
 
-  document.getElementById("kpiOpenCount").textContent = `${snap.open_positions_count || 0} / 20`;
-  const run = d.latest_run;
-  const convPct = run ? (Number(run.conviction_equity_ratio || 0) * 100).toFixed(1) : "0.0";
-  document.getElementById("kpiConvictionRatio").textContent = `Conviction Equity: ${convPct}%`;
+    retEl.textContent = `${pnl >= 0 ? "+" : ""}${fmtUsd(pnl)}`;
+    retEl.className = `kpi-value ${pnl >= 0 ? "pos-green" : "neg-red"}`;
+    document.getElementById("kpiReturnPct").textContent =
+      d.baseline_nav_usd != null ? `${fmtPct(retPct)} vs launch (${fmtUsd(d.baseline_nav_usd)})` : "-";
+
+    document.getElementById("kpiReserveUsd").textContent = fmtUsd(reserve);
+    document.getElementById("kpiReservePct").textContent = navUsd > 0 ? `${reservePct.toFixed(1)}% of NAV` : "-";
+
+    document.getElementById("kpiOpenCount").textContent = `${snap.open_positions_count || 0} / 20`;
+  } else {
+    document.getElementById("kpiNavUsd").textContent = "-";
+    document.getElementById("kpiNavCad").textContent = "-";
+    retEl.textContent = "-";
+    retEl.className = "kpi-value";
+    document.getElementById("kpiReturnPct").textContent = "-";
+    document.getElementById("kpiReserveUsd").textContent = "-";
+    document.getElementById("kpiReservePct").textContent = "-";
+    document.getElementById("kpiOpenCount").textContent = "-";
+  }
+
+  document.getElementById("kpiConvictionRatio").textContent = run
+    ? `Conviction Equity: ${(Number(run.conviction_equity_ratio || 0) * 100).toFixed(1)}%`
+    : "Conviction Equity: -";
 
   // Header status badges
   const qtBadge = document.getElementById("qtBadge");
@@ -167,19 +182,28 @@ async function loadDashboard() {
     qtBadge.className = "pill pill-warn";
   }
   const nextRun = d.scheduler?.strategy_next_run;
-  document.getElementById("nextRunBadge").textContent = `Next Run: ${nextRun ? fmtDate(nextRun) : "--"}`;
+  document.getElementById("nextRunBadge").textContent = `Next Run: ${nextRun ? fmtDate(nextRun) : "-"}`;
 
   // Composition bar
-  const eq = Number(snap.equity_value_usd || 0);
-  const sgov = Number(snap.sgov_value_usd || 0);
-  const cash = Number(snap.cash_usd || 0);
-  const tot = Math.max(eq + sgov + cash, 1e-6);
-  document.getElementById("compEqBar").style.width = `${(eq / tot) * 100}%`;
-  document.getElementById("compSgovBar").style.width = `${(sgov / tot) * 100}%`;
-  document.getElementById("compCashBar").style.width = `${(cash / tot) * 100}%`;
-  document.getElementById("compEqText").textContent = fmtUsd(eq);
-  document.getElementById("compSgovText").textContent = fmtUsd(sgov);
-  document.getElementById("compCashText").textContent = fmtUsd(cash);
+  if (snap) {
+    const eq = Number(snap.equity_value_usd || 0);
+    const sgov = Number(snap.sgov_value_usd || 0);
+    const cash = Number(snap.cash_usd || 0);
+    const tot = eq + sgov + cash;
+    document.getElementById("compEqBar").style.width = tot > 0 ? `${(eq / tot) * 100}%` : "0%";
+    document.getElementById("compSgovBar").style.width = tot > 0 ? `${(sgov / tot) * 100}%` : "0%";
+    document.getElementById("compCashBar").style.width = tot > 0 ? `${(cash / tot) * 100}%` : "0%";
+    document.getElementById("compEqText").textContent = fmtUsd(eq);
+    document.getElementById("compSgovText").textContent = fmtUsd(sgov);
+    document.getElementById("compCashText").textContent = fmtUsd(cash);
+  } else {
+    document.getElementById("compEqBar").style.width = "0%";
+    document.getElementById("compSgovBar").style.width = "0%";
+    document.getElementById("compCashBar").style.width = "0%";
+    document.getElementById("compEqText").textContent = "-";
+    document.getElementById("compSgovText").textContent = "-";
+    document.getElementById("compCashText").textContent = "-";
+  }
 
   const trActive = d.tranches?.active_count || 0;
   const trMax = d.tranches?.k_tranches || 16;
@@ -191,7 +215,7 @@ async function loadDashboard() {
   if (run) {
     sumEl.innerHTML = `
       <div class="stat-item"><span>Run #${run.id}</span><strong>${run.status}</strong></div>
-      <div class="stat-item"><span>Signal Date</span><strong>${run.signal_date || "--"}</strong></div>
+      <div class="stat-item"><span>Signal Date</span><strong>${run.signal_date || "-"}</strong></div>
       <div class="stat-item"><span>Active Equities</span><strong>${run.active_equity_count} / 20</strong></div>
       <div class="stat-item"><span>SGOV Target</span><strong>${fmtUsd(run.sgov_allocation_usd)} (${(run.sgov_weight * 100).toFixed(1)}%)</strong></div>
     `;
@@ -207,7 +231,12 @@ async function loadSuggestions() {
   const data = await api("/api/suggestions");
   const run = data.run;
   const body = document.getElementById("suggestionsBody");
+  const statusBadge = document.getElementById("suggStatusBadge");
   if (!run) {
+    document.getElementById("suggMeta").textContent =
+      "Signal Date: - | Conviction Equity: - | SGOV Reserve: -";
+    statusBadge.textContent = "-";
+    statusBadge.className = "badge badge-hold";
     body.innerHTML = `<tr><td colspan="9" class="muted">No strategy runs yet. Click "Run Strategy" to generate suggestions.</td></tr>`;
     return;
   }
@@ -215,7 +244,6 @@ async function loadSuggestions() {
   document.getElementById("suggMeta").textContent =
     `Run #${run.id} | Signal Date: ${run.signal_date} | Conviction Equity: ${(run.conviction_equity_ratio * 100).toFixed(1)}% | SGOV Reserve: ${(run.sgov_weight * 100).toFixed(1)}% (${fmtUsd(run.sgov_allocation_usd)})`;
 
-  const statusBadge = document.getElementById("suggStatusBadge");
   statusBadge.textContent = run.status || "COMPLETED";
   statusBadge.className = "badge badge-ok";
 
@@ -229,7 +257,7 @@ async function loadSuggestions() {
         <tr>
           <td>${a.is_cash_etf ? "CASH" : a.rank === 0 ? "EXIT" : `#${a.rank}`}</td>
           <td><strong>${a.symbol}</strong><div class="muted small-text">${a.sector}</div></td>
-          <td>${a.is_cash_etf ? "--" : `${Number(a.ensemble_score).toFixed(3)} / Z=${Number(a.z_score).toFixed(2)}`}</td>
+          <td>${a.is_cash_etf ? "-" : `${Number(a.ensemble_score).toFixed(3)} / Z=${Number(a.z_score).toFixed(2)}`}</td>
           <td class="wt-bar-cell">
             <strong>${wtPct}%</strong>
             <div class="wt-track"><div class="wt-fill" style="width:${fillPct}%"></div></div>
@@ -248,11 +276,13 @@ async function loadSuggestions() {
 async function loadPositions() {
   const data = await api(`/api/positions?status=${state.posFilter}`);
   const s = data.summary || {};
+  const hasOpen = Number(s.open_count || 0) > 0;
+  const hasClosed = Number(s.closed_count || 0) > 0;
   document.getElementById("lifecyclePills").innerHTML = `
     <span class="pill">Open: ${s.open_count || 0}</span>
     <span class="pill">Closed: ${s.closed_count || 0}</span>
-    <span class="pill ${s.total_unrealized_pnl_usd >= 0 ? "pill-ok" : "pill-warn"}">Unrealized: ${fmtUsd(s.total_unrealized_pnl_usd)}</span>
-    <span class="pill">Realized: ${fmtUsd(s.total_realized_pnl_usd)}</span>
+    <span class="pill ${hasOpen ? (s.total_unrealized_pnl_usd >= 0 ? "pill-ok" : "pill-warn") : ""}">Unrealized: ${hasOpen ? fmtUsd(s.total_unrealized_pnl_usd) : "-"}</span>
+    <span class="pill">Realized: ${hasClosed ? fmtUsd(s.total_realized_pnl_usd) : "-"}</span>
   `;
 
   const body = document.getElementById("positionsBody");
@@ -299,7 +329,7 @@ async function loadSettingsAndLogs() {
   document.getElementById("minAdjUsd").value = cfg.min_adj_usd ?? 2.5;
   document.getElementById("qtAccountId").value = cfg.questrade_account_id || "";
   document.getElementById("qtCredMeta").textContent =
-    `API Server: ${cfg.questrade?.api_server || "--"} | Token Expires: ${cfg.questrade?.token_expires_at ? fmtDate(cfg.questrade.token_expires_at) : "--"}${cfg.questrade?.last_error ? ` | Error: ${cfg.questrade.last_error}` : ""}`;
+    `API Server: ${cfg.questrade?.api_server || "-"} | Token Expires: ${cfg.questrade?.token_expires_at ? fmtDate(cfg.questrade.token_expires_at) : "-"}${cfg.questrade?.last_error ? ` | Error: ${cfg.questrade.last_error}` : ""}`;
 
   document.getElementById("runsBody").innerHTML = (runsData.strategy_runs || [])
     .map(

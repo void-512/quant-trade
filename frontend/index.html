@@ -42,7 +42,7 @@
       </div>
       <div class="status-pills">
         <span id="qtBadge" class="pill pill-warn">Questrade: Checking...</span>
-        <span id="nextRunBadge" class="pill pill-muted">Next Run: --</span>
+        <span id="nextRunBadge" class="pill pill-muted">Next Run: -</span>
       </div>
     </div>
     <div class="topbar-actions">
@@ -58,23 +58,23 @@
     <section class="kpi-grid">
       <article class="kpi-card">
         <div class="kpi-label">Total Capital</div>
-        <div id="kpiNavUsd" class="kpi-value">$--</div>
-        <div id="kpiNavCad" class="kpi-sub">CAD $--</div>
+        <div id="kpiNavUsd" class="kpi-value">-</div>
+        <div id="kpiNavCad" class="kpi-sub">-</div>
       </article>
       <article class="kpi-card">
         <div class="kpi-label">Total Return Since Launch</div>
-        <div id="kpiReturnDollar" class="kpi-value">$--</div>
-        <div id="kpiReturnPct" class="kpi-sub">--% vs launch</div>
+        <div id="kpiReturnDollar" class="kpi-value">-</div>
+        <div id="kpiReturnPct" class="kpi-sub">-</div>
       </article>
       <article class="kpi-card">
         <div class="kpi-label">Cash + SGOV Reserve</div>
-        <div id="kpiReserveUsd" class="kpi-value">$--</div>
-        <div id="kpiReservePct" class="kpi-sub">--% of NAV</div>
+        <div id="kpiReserveUsd" class="kpi-value">-</div>
+        <div id="kpiReservePct" class="kpi-sub">-</div>
       </article>
       <article class="kpi-card">
         <div class="kpi-label">Open Positions</div>
-        <div id="kpiOpenCount" class="kpi-value">-- / 20</div>
-        <div id="kpiConvictionRatio" class="kpi-sub">Conviction Equity: --%</div>
+        <div id="kpiOpenCount" class="kpi-value">-</div>
+        <div id="kpiConvictionRatio" class="kpi-sub">Conviction Equity: -</div>
       </article>
     </section>
 
@@ -110,12 +110,12 @@
           <div class="comp-bar-wrap">
             <div id="compEqBar" class="comp-seg comp-eq" style="width: 0%"></div>
             <div id="compSgovBar" class="comp-seg comp-sgov" style="width: 0%"></div>
-            <div id="compCashBar" class="comp-seg comp-cash" style="width: 100%"></div>
+            <div id="compCashBar" class="comp-seg comp-cash" style="width: 0%"></div>
           </div>
           <div class="comp-legend">
-            <span><i class="dot dot-eq"></i> Equities: <strong id="compEqText">$--</strong></span>
-            <span><i class="dot dot-sgov"></i> SGOV: <strong id="compSgovText">$--</strong></span>
-            <span><i class="dot dot-cash"></i> Cash: <strong id="compCashText">$--</strong></span>
+            <span><i class="dot dot-eq"></i> Equities: <strong id="compEqText">-</strong></span>
+            <span><i class="dot dot-sgov"></i> SGOV: <strong id="compSgovText">-</strong></span>
+            <span><i class="dot dot-cash"></i> Cash: <strong id="compCashText">-</strong></span>
           </div>
           <div class="tranche-box">
             <div class="tranche-head">
@@ -143,10 +143,10 @@
         <div class="card-header">
           <div>
             <h2>Top 20 Strategy Allocations &amp; Order Deltas</h2>
-            <p id="suggMeta" class="card-sub">Signal Date: -- | Conviction Equity: --% | SGOV Reserve: --%</p>
+            <p id="suggMeta" class="card-sub">Signal Date: - | Conviction Equity: - | SGOV Reserve: -</p>
           </div>
           <div class="header-actions">
-            <span id="suggStatusBadge" class="badge badge-ok">--</span>
+            <span id="suggStatusBadge" class="badge badge-hold">-</span>
           </div>
         </div>
         <div class="table-wrap">
@@ -252,7 +252,7 @@
             <label for="qtRefreshToken">New Refresh Token (single-use; rotated automatically)</label>
             <input id="qtRefreshToken" type="password" placeholder="Paste new refresh token to connect/rotate" autocomplete="off" />
           </div>
-          <div id="qtCredMeta" class="muted small-text">API Server: -- | Token Expires: --</div>
+          <div id="qtCredMeta" class="muted small-text">API Server: - | Token Expires: -</div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Save &amp; Connect Questrade</button>
           </div>

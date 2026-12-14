@@ -59,7 +59,6 @@ class StrategyExecutor:
         await set_setting(session, "rebalance_count", str(next_reb_count))
 
     async def _get_portfolio_state(self, session: AsyncSession) -> tuple[float, dict[str, float], dict[str, float], dict[str, float]]:
-        settings = get_settings()
         account_id = (await get_setting(session, "questrade_account_id") or "").strip()
         refresh_tok = (await get_setting(session, "questrade_refresh_token") or "").strip()
 
@@ -93,7 +92,7 @@ class StrategyExecutor:
             latest_snap = (
                 await session.execute(select(CapitalSnapshot).order_by(desc(CapitalSnapshot.recorded_at)).limit(1))
             ).scalar_one_or_none()
-            nav_usd = float(latest_snap.nav_usd) if latest_snap and latest_snap.nav_usd > 0 else float(settings.default_nav_usd)
+            nav_usd = float(latest_snap.nav_usd) if latest_snap and latest_snap.nav_usd > 0 else 0.0
 
         if not cur_pos_usd:
             open_rows = (await session.execute(select(Position).where(Position.status == "OPEN"))).scalars().all()
@@ -165,6 +164,8 @@ class StrategyExecutor:
 
             active_tranches, reb_count = await self._load_tranches_and_count(session)
             nav_usd, cur_pos_usd, cur_shares, live_prices = await self._get_portfolio_state(session)
+            if nav_usd <= 0.0:
+                raise RuntimeError("No portfolio NAV data available yet. Configure Questrade credentials and sync account data first.")
 
             tz_name = await get_setting(session, "schedule_timezone", "America/New_York") or "America/New_York"
             exec_date = datetime.now(ZoneInfo(tz_name)).date()
@@ -221,7 +222,11 @@ class StrategyExecutor:
 
     async def _record_snapshot(self, session: AsyncSession, nav_usd: float, plan: dict, source: str) -> None:
         baseline_raw = await get_setting(session, "launch_baseline_nav_usd")
-        baseline = float(baseline_raw) if baseline_raw else nav_usd
+        if not baseline_raw and nav_usd > 0:
+            baseline = nav_usd
+            await set_setting(session, "launch_baseline_nav_usd", f"{baseline:.4f}")
+        else:
+            baseline = float(baseline_raw) if baseline_raw else nav_usd
         cum_pnl = round(nav_usd - baseline, 2)
         cum_ret = round((cum_pnl / baseline * 100.0), 4) if baseline > 0 else 0.0
         sgov_u = float(plan["sgov_allocation_usd"])

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.database import (
     CapitalSnapshot,
@@ -23,7 +23,6 @@ from app.database import (
     utc_now,
 )
 from app.questrade_client import questrade_client
-from app.settings import get_settings
 from app.strategy.config import CASH_ETF
 
 
@@ -39,8 +38,6 @@ def _parse_iso_dt(raw: str | None) -> datetime:
 
 async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
     """Sync Questrade balances, positions, executions, quotes, and append a capital snapshot."""
-    settings = get_settings()
-
     async with async_session_factory() as session:
         account_id = (await get_setting(session, "questrade_account_id") or "").strip()
         refresh_tok = (await get_setting(session, "questrade_refresh_token") or "").strip()
@@ -52,26 +49,6 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
             await set_setting(session, "last_sync_at", utc_now().isoformat())
             await set_setting(session, "last_sync_status", "WARNING")
             await set_setting(session, "last_sync_error", msg)
-
-            has_snap = (await session.execute(select(CapitalSnapshot.id).limit(1))).first()
-            if has_snap is None:
-                nav_usd = float(settings.default_nav_usd)
-                baseline = float(baseline_raw) if baseline_raw else nav_usd
-                if not baseline_raw:
-                    await set_setting(session, "launch_baseline_nav_usd", f"{baseline:.4f}")
-                session.add(
-                    CapitalSnapshot(
-                        source=source,
-                        nav_usd=nav_usd,
-                        nav_cad=round(nav_usd * 1.38, 2),
-                        cash_usd=nav_usd,
-                        sgov_value_usd=0.0,
-                        equity_value_usd=0.0,
-                        cumulative_pnl_usd=0.0,
-                        cumulative_return_pct=0.0,
-                        open_positions_count=0,
-                    )
-                )
             await session.commit()
             return {"status": "WARNING", "message": msg}
 
@@ -257,26 +234,6 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
             await set_setting(session, "last_sync_at", utc_now().isoformat())
             await set_setting(session, "last_sync_status", "ERROR")
             await set_setting(session, "last_sync_error", err_msg)
-
-            has_snap = (await session.execute(select(func.count(CapitalSnapshot.id)))).scalar_one()
-            if has_snap == 0:
-                nav_usd = float(settings.default_nav_usd)
-                baseline = float(baseline_raw) if baseline_raw else nav_usd
-                if not baseline_raw:
-                    await set_setting(session, "launch_baseline_nav_usd", f"{baseline:.4f}")
-                session.add(
-                    CapitalSnapshot(
-                        source=source,
-                        nav_usd=nav_usd,
-                        nav_cad=round(nav_usd * 1.38, 2),
-                        cash_usd=nav_usd,
-                        sgov_value_usd=0.0,
-                        equity_value_usd=0.0,
-                        cumulative_pnl_usd=0.0,
-                        cumulative_return_pct=0.0,
-                        open_positions_count=0,
-                    )
-                )
             await session.commit()
             return {"status": "ERROR", "message": err_msg}
 

@@ -143,7 +143,7 @@ async def get_dashboard(session: AsyncSession = Depends(get_db)) -> dict:
     latest_snap = snaps[-1] if snaps else None
 
     baseline_raw = await get_setting(session, "launch_baseline_nav_usd")
-    baseline_nav = float(baseline_raw) if baseline_raw else (latest_snap.nav_usd if latest_snap else 0.0)
+    baseline_nav = float(baseline_raw) if baseline_raw else (latest_snap.nav_usd if latest_snap else None)
 
     tranche_cnt = (await session.execute(select(func.count(Tranche.id)))).scalar_one()
     cfg = load_strategy_config()
@@ -156,17 +156,21 @@ async def get_dashboard(session: AsyncSession = Depends(get_db)) -> dict:
     sched_status = trading_scheduler.get_status()
 
     return {
-        "latest_snapshot": {
-            "recorded_at": latest_snap.recorded_at.isoformat() if latest_snap else None,
-            "nav_usd": latest_snap.nav_usd if latest_snap else 0.0,
-            "nav_cad": latest_snap.nav_cad if latest_snap else 0.0,
-            "cash_usd": latest_snap.cash_usd if latest_snap else 0.0,
-            "sgov_value_usd": latest_snap.sgov_value_usd if latest_snap else 0.0,
-            "equity_value_usd": latest_snap.equity_value_usd if latest_snap else 0.0,
-            "cumulative_pnl_usd": latest_snap.cumulative_pnl_usd if latest_snap else 0.0,
-            "cumulative_return_pct": latest_snap.cumulative_return_pct if latest_snap else 0.0,
-            "open_positions_count": latest_snap.open_positions_count if latest_snap else 0,
-        },
+        "latest_snapshot": (
+            {
+                "recorded_at": latest_snap.recorded_at.isoformat(),
+                "nav_usd": latest_snap.nav_usd,
+                "nav_cad": latest_snap.nav_cad,
+                "cash_usd": latest_snap.cash_usd,
+                "sgov_value_usd": latest_snap.sgov_value_usd,
+                "equity_value_usd": latest_snap.equity_value_usd,
+                "cumulative_pnl_usd": latest_snap.cumulative_pnl_usd,
+                "cumulative_return_pct": latest_snap.cumulative_return_pct,
+                "open_positions_count": latest_snap.open_positions_count,
+            }
+            if latest_snap
+            else None
+        ),
         "baseline_nav_usd": baseline_nav,
         "tranches": {
             "active_count": tranche_cnt,

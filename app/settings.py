@@ -19,7 +19,6 @@ class AppSettings(BaseSettings):
     )
 
     login_pwd: str | None = None
-    default_nav_usd: float = 2102.60
     host: str = "0.0.0.0"
     port: int = 8000
     database_path: Path = Field(default_factory=lambda: PROJECT_ROOT / "data.db")
