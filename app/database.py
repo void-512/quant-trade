@@ -5,12 +5,12 @@ import asyncio
 import hashlib
 import secrets
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import AsyncGenerator
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
-    Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -22,7 +22,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.settings import get_settings
 from app.strategy.config import UNIVERSE_META_PATH
@@ -108,45 +108,58 @@ class StrategyRun(Base):
     orders_count: Mapped[int] = mapped_column(Integer, default=0)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    allocations: Mapped[list[TargetAllocation]] = relationship(
-        back_populates="run", cascade="all, delete-orphan", lazy="selectin"
-    )
 
-
-class TargetAllocation(Base):
-    __tablename__ = "target_allocations"
+class TrancheSet(Base):
+    __tablename__ = "tranche_sets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    run_id: Mapped[int] = mapped_column(ForeignKey("strategy_runs.id", ondelete="CASCADE"), index=True)
-    rank: Mapped[int] = mapped_column(Integer, default=0)
+    run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+    valid_for_date: Mapped[date] = mapped_column(Date, index=True)
+    target_sell_date: Mapped[date] = mapped_column(Date, index=True)
+    allocated_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(16), default="ACTIVE", index=True)
+
+
+class TrancheLot(Base):
+    __tablename__ = "tranche_lots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tranche_set_id: Mapped[int] = mapped_column(ForeignKey("tranche_sets.id", ondelete="CASCADE"), index=True)
     symbol: Mapped[str] = mapped_column(String(24), index=True)
-    sector: Mapped[str] = mapped_column(String(64), default="Unknown")
-    is_cash_etf: Mapped[bool] = mapped_column(Boolean, default=False)
-    ensemble_score: Mapped[float] = mapped_column(Float, default=0.0)
-    z_score: Mapped[float] = mapped_column(Float, default=0.0)
-    target_weight: Mapped[float] = mapped_column(Float, default=0.0)
-    target_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    target_shares: Mapped[float] = mapped_column(Float, default=0.0)
-    current_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    current_shares: Mapped[float] = mapped_column(Float, default=0.0)
-    ref_price: Mapped[float] = mapped_column(Float, default=0.0)
-    delta_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    delta_shares: Mapped[float] = mapped_column(Float, default=0.0)
-    action: Mapped[str] = mapped_column(String(16), default="HOLD")
-    reason: Mapped[str] = mapped_column(String(64), default="")
-
-    run: Mapped[StrategyRun] = relationship(back_populates="allocations")
+    initial_shares: Mapped[int] = mapped_column(Integer)
+    remaining_shares: Mapped[int] = mapped_column(Integer)
+    entry_price: Mapped[float] = mapped_column(Float)
+    entry_date: Mapped[date] = mapped_column(Date, index=True)
+    target_sell_date: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", index=True)
 
 
-class Tranche(Base):
-    __tablename__ = "tranches"
+class DailySuggestion(Base):
+    __tablename__ = "daily_suggestions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    rebalance_idx: Mapped[int] = mapped_column(Integer, unique=True, index=True)
-    signal_date: Mapped[str] = mapped_column(String(16), default="")
-    positions_json: Mapped[str] = mapped_column(Text, default="[]")
-    sgov_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    tranche_set_id: Mapped[int | None] = mapped_column(ForeignKey("tranche_sets.id", ondelete="SET NULL"), nullable=True, index=True)
+    lot_id: Mapped[int | None] = mapped_column(ForeignKey("tranche_lots.id", ondelete="SET NULL"), nullable=True, index=True)
+    valid_for_date: Mapped[date] = mapped_column(Date, index=True)
+    side: Mapped[str] = mapped_column(String(8), index=True)
+    symbol: Mapped[str] = mapped_column(String(24), index=True)
+    target_shares: Mapped[int] = mapped_column(Integer)
+    filled_shares: Mapped[int] = mapped_column(Integer, default=0)
+    ref_price: Mapped[float] = mapped_column(Float, default=0.0)
+    target_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", index=True)
+
+
+class ProcessedExecution(Base):
+    __tablename__ = "processed_executions"
+
+    execution_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(24), index=True)
+    side: Mapped[str] = mapped_column(String(8))
+    quantity: Mapped[int] = mapped_column(Integer)
+    price: Mapped[float] = mapped_column(Float)
+    executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    matched_suggestion_id: Mapped[int | None] = mapped_column(ForeignKey("daily_suggestions.id", ondelete="SET NULL"), nullable=True, index=True)
 
 
 class AppSetting(Base):
@@ -285,7 +298,6 @@ async def init_db() -> None:
             "schedule_time": "18:35",
             "schedule_timezone": "America/New_York",
             "min_adj_usd": "2.50",
-            "rebalance_count": "0",
             "startup_date": datetime.now(ZoneInfo("America/New_York")).date().isoformat(),
             "auth_session_secret": secrets.token_hex(32),
         }

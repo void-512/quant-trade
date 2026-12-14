@@ -60,7 +60,7 @@ def _run_inference(input_path: Path, output_path: Path) -> int:
         from app.strategy.config import TRADABLE_UNIVERSE_PATH
         from app.strategy.features import fetch_finra_short_vol, prepare_inference_panel
         from app.strategy.inference import EnsembleInferenceEngine
-        from app.strategy.portfolio import compute_rebalance_plan
+        from app.strategy.portfolio import compute_set_buy_plan
 
         with open(input_path, encoding="utf-8") as f:
             payload = json.load(f)
@@ -77,17 +77,15 @@ def _run_inference(input_path: Path, output_path: Path) -> int:
         engine = EnsembleInferenceEngine()
         scores_df = engine.score_panel(panel, latest_only=True)
 
-        plan = compute_rebalance_plan(
+        plan = compute_set_buy_plan(
             scores_df=scores_df,
             tradable_uni_df=trad_uni,
             cfg=payload["cfg"],
-            active_tranches=payload["active_tranches"],
-            rebalance_count=payload["rebalance_count"],
             nav_usd=payload["nav_usd"],
-            current_positions_usd=payload["current_positions_usd"],
-            current_shares=payload["current_shares"],
-            live_prices=payload["live_prices"],
-            min_order_usd=payload["min_order_usd"],
+            set_budget_usd=payload["set_budget_usd"],
+            open_lot_shares=payload.get("open_lot_shares"),
+            live_prices=payload.get("live_prices"),
+            min_order_usd=payload.get("min_order_usd"),
         )
 
         def _json_default(obj: object) -> object:

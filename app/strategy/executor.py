@@ -1,108 +1,39 @@
-"""Strategy runner wiring inference, portfolio consolidation, and SQLite persistence."""
+"""Strategy runner wiring rollover, 16-slot sizing, ML inference, and SQLite persistence."""
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 import json
 from pathlib import Path
 import sys
 import tempfile
-from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import (
     CapitalSnapshot,
+    DailySuggestion,
     Position,
     StrategyRun,
     SyncLog,
-    TargetAllocation,
-    Tranche,
+    TrancheLot,
+    TrancheSet,
     get_setting,
-    set_setting,
+    utc_now,
 )
-from app.questrade_client import questrade_client
+from app.scheduler import (
+    expire_stale_buy_suggestions,
+    refresh_matured_sell_suggestions,
+    sync_account_and_market,
+)
 from app.settings import get_settings
 from app.strategy.config import load_strategy_config
+from app.trading_calendar import add_trading_days, current_et_now, resolve_valid_trading_date
 
 
 class StrategyExecutor:
     def __init__(self) -> None:
         self._run_lock = asyncio.Lock()
-
-    async def _load_tranches_and_count(self, session: AsyncSession) -> tuple[list[dict], int]:
-        rows = (await session.execute(select(Tranche).order_by(Tranche.rebalance_idx.asc()))).scalars().all()
-        tranches = [
-            {
-                "rebalance_idx": r.rebalance_idx,
-                "signal_date": r.signal_date,
-                "positions": json.loads(r.positions_json or "[]"),
-                "sgov_usd": float(r.sgov_usd),
-            }
-            for r in rows
-        ]
-        reb_cnt_raw = await get_setting(session, "rebalance_count", str(len(tranches)))
-        return tranches, int(reb_cnt_raw or len(tranches))
-
-    async def _persist_tranches(self, session: AsyncSession, tranches: list[dict], next_reb_count: int) -> None:
-        await session.execute(delete(Tranche))
-        for tr in tranches:
-            session.add(
-                Tranche(
-                    rebalance_idx=int(tr["rebalance_idx"]),
-                    signal_date=str(tr.get("signal_date", "")),
-                    positions_json=json.dumps(tr.get("positions", [])),
-                    sgov_usd=float(tr.get("sgov_usd", 0.0)),
-                )
-            )
-        await set_setting(session, "rebalance_count", str(next_reb_count))
-
-    async def _get_portfolio_state(self, session: AsyncSession) -> tuple[float, dict[str, float], dict[str, float], dict[str, float]]:
-        account_id = (await get_setting(session, "questrade_account_id") or "").strip()
-        refresh_tok = (await get_setting(session, "questrade_refresh_token") or "").strip()
-
-        nav_usd = 0.0
-        cur_pos_usd: dict[str, float] = {}
-        cur_shares: dict[str, float] = {}
-        live_prices: dict[str, float] = {}
-
-        if account_id and refresh_tok:
-            try:
-                bal = await questrade_client.get_balances(account_id)
-                for b in bal.get("combinedBalances") or bal.get("perCurrencyBalances") or []:
-                    if str(b.get("currency", "")).upper() == "USD":
-                        nav_usd = float(b.get("totalEquity", 0.0))
-                        break
-                qt_pos = await questrade_client.get_positions(account_id)
-                for qp in qt_pos:
-                    sym = str(qp.get("symbol", "")).upper()
-                    qty = float(qp.get("openQuantity", 0.0))
-                    if sym and qty > 0:
-                        px = float(qp.get("currentPrice") or 0.0)
-                        val = float(qp.get("currentMarketValue") or (qty * px))
-                        cur_pos_usd[sym] = val
-                        cur_shares[sym] = qty
-                        if px > 0:
-                            live_prices[sym] = px
-            except Exception:
-                pass
-
-        if nav_usd <= 0.0:
-            latest_snap = (
-                await session.execute(select(CapitalSnapshot).order_by(desc(CapitalSnapshot.recorded_at)).limit(1))
-            ).scalar_one_or_none()
-            nav_usd = float(latest_snap.nav_usd) if latest_snap and latest_snap.nav_usd > 0 else 0.0
-
-        if not cur_pos_usd:
-            open_rows = (await session.execute(select(Position).where(Position.status == "OPEN"))).scalars().all()
-            for p in open_rows:
-                cur_pos_usd[p.symbol] = float(p.market_value_usd)
-                cur_shares[p.symbol] = float(p.current_shares)
-                if p.current_price > 0:
-                    live_prices[p.symbol] = float(p.current_price)
-
-        return nav_usd, cur_pos_usd, cur_shares, live_prices
 
     async def _compute_plan_in_subprocess(self, payload: dict) -> dict:
         settings = get_settings()
@@ -159,91 +90,179 @@ class StrategyExecutor:
             raise RuntimeError("A strategy run is already in progress.")
 
         async with self._run_lock:
+            await sync_account_and_market(source="STRATEGY_SYNC")
+            session.expire_all()
+
+            now_et = current_et_now()
+            valid_for_date = resolve_valid_trading_date(now_et)
             cfg = load_strategy_config()
+            k_tranches = int(cfg.get("k_tranches", 16))
+            h_star = int(cfg.get("h_star", 40))
             min_adj = float(await get_setting(session, "min_adj_usd", str(cfg.get("min_adj_usd", 2.50))) or 2.50)
 
-            active_tranches, reb_count = await self._load_tranches_and_count(session)
-            nav_usd, cur_pos_usd, cur_shares, live_prices = await self._get_portfolio_state(session)
-            if nav_usd <= 0.0:
-                raise RuntimeError("No portfolio NAV data available yet. Configure Questrade credentials and sync account data first.")
+            await expire_stale_buy_suggestions(session, valid_for_date)
 
-            tz_name = await get_setting(session, "schedule_timezone", "America/New_York") or "America/New_York"
-            exec_date = datetime.now(ZoneInfo(tz_name)).date()
+            pos_rows = (
+                await session.execute(select(Position).where(Position.status == "OPEN"))
+            ).scalars().all()
+            live_prices = {
+                p.symbol: float(p.current_price)
+                for p in pos_rows
+                if p.current_price and p.current_price > 0
+            }
+            matured_sell_count = await refresh_matured_sell_suggestions(
+                session, valid_for_date, price_map=live_prices
+            )
+
+            latest_snap = (
+                await session.execute(
+                    select(CapitalSnapshot).order_by(desc(CapitalSnapshot.recorded_at)).limit(1)
+                )
+            ).scalar_one_or_none()
+            nav_usd = float(latest_snap.nav_usd) if latest_snap else 0.0
+            if nav_usd <= 0.0:
+                raise RuntimeError(
+                    "No portfolio NAV data available yet. Configure Questrade credentials and sync account data first."
+                )
+
+            cash_usd = float(latest_snap.cash_usd)
+            sgov_value_usd = float(latest_snap.sgov_value_usd)
+
+            active_sets = int(
+                (
+                    await session.execute(
+                        select(func.count(TrancheSet.id)).where(TrancheSet.status == "ACTIVE")
+                    )
+                ).scalar_one()
+            )
+            existing_set = (
+                await session.execute(
+                    select(TrancheSet).where(TrancheSet.valid_for_date == valid_for_date).limit(1)
+                )
+            ).scalar_one_or_none()
+
+            open_lots = (
+                await session.execute(select(TrancheLot).where(TrancheLot.status == "OPEN"))
+            ).scalars().all()
+            open_lot_shares: dict[str, int] = {}
+            for lot in open_lots:
+                open_lot_shares[lot.symbol] = open_lot_shares.get(lot.symbol, 0) + lot.remaining_shares
+
+            if active_sets >= k_tranches or existing_set is not None:
+                if active_sets >= k_tranches:
+                    notes = f"All {k_tranches} slots active; refreshed {matured_sell_count} matured SELL suggestion(s)."
+                else:
+                    notes = (
+                        f"TrancheSet #{existing_set.id} already exists for {valid_for_date.isoformat()}; "
+                        f"refreshed {matured_sell_count} matured SELL suggestion(s)."
+                    )
+                run = StrategyRun(
+                    signal_date=valid_for_date.isoformat(),
+                    status="COMPLETED",
+                    nav_usd=round(nav_usd, 2),
+                    conviction_equity_ratio=round(float(latest_snap.equity_value_usd) / nav_usd, 6),
+                    sgov_allocation_usd=round(sgov_value_usd, 2),
+                    sgov_weight=round(sgov_value_usd / nav_usd, 6),
+                    active_equity_count=len(open_lot_shares),
+                    orders_count=matured_sell_count,
+                    notes=notes,
+                )
+                session.add(run)
+                await session.flush()
+                session.add(SyncLog(source="STRATEGY_RUN", status="OK", message=f"Run #{run.id} | {notes}"))
+                await session.commit()
+                await session.refresh(run)
+                return run
+
+            vacant_slots = k_tranches - active_sets
+            pending_buys = (
+                await session.execute(
+                    select(DailySuggestion).where(
+                        DailySuggestion.side == "BUY",
+                        DailySuggestion.valid_for_date == valid_for_date,
+                        DailySuggestion.status.in_(["PENDING", "PARTIAL"]),
+                    )
+                )
+            ).scalars().all()
+            pending_same_day_buy_usd = sum(
+                max(0, s.target_shares - s.filled_shares) * float(s.ref_price) for s in pending_buys
+            )
+            deployable_cash_usd = max(0.0, cash_usd + sgov_value_usd - pending_same_day_buy_usd)
+            set_budget_usd = deployable_cash_usd / vacant_slots
 
             plan = await self._compute_plan_in_subprocess(
                 {
                     "cfg": cfg,
-                    "active_tranches": active_tranches,
-                    "rebalance_count": reb_count,
                     "nav_usd": nav_usd,
-                    "current_positions_usd": cur_pos_usd if cur_pos_usd else None,
-                    "current_shares": cur_shares,
+                    "set_budget_usd": set_budget_usd,
+                    "open_lot_shares": open_lot_shares,
                     "live_prices": live_prices,
                     "min_order_usd": min_adj,
-                    "exec_date": exec_date.isoformat(),
+                    "exec_date": now_et.date().isoformat(),
                 }
             )
 
-            run_notes = (
-                f"Generated {len(plan['orders'])} suggested orders for manual review."
-                if plan["orders"]
-                else "No orders above minimum threshold."
-            )
+            buy_suggestions = plan["buy_suggestions"]
+            if buy_suggestions:
+                ts = TrancheSet(
+                    run_at=utc_now(),
+                    valid_for_date=valid_for_date,
+                    target_sell_date=add_trading_days(valid_for_date, h_star),
+                    allocated_usd=plan["allocated_usd"],
+                    status="ACTIVE",
+                )
+                session.add(ts)
+                await session.flush()
+
+                for item in buy_suggestions:
+                    session.add(
+                        DailySuggestion(
+                            tranche_set_id=ts.id,
+                            lot_id=None,
+                            valid_for_date=valid_for_date,
+                            side="BUY",
+                            symbol=item["symbol"],
+                            target_shares=item["target_shares"],
+                            filled_shares=0,
+                            ref_price=item["ref_price"],
+                            target_usd=item["target_usd"],
+                            status="PENDING",
+                        )
+                    )
+                notes = (
+                    f"Created Set #{ts.id} for {valid_for_date.isoformat()} "
+                    f"({len(buy_suggestions)} BUY, {matured_sell_count} SELL; budget ${set_budget_usd:.2f})."
+                )
+            else:
+                notes = (
+                    f"No BUY suggestions above threshold for {valid_for_date.isoformat()} "
+                    f"({matured_sell_count} SELL; budget ${set_budget_usd:.2f})."
+                )
+
+            active_syms = set(open_lot_shares) | {item["symbol"] for item in buy_suggestions}
             run = StrategyRun(
                 signal_date=plan["signal_date"],
                 status="COMPLETED",
-                nav_usd=plan["nav_usd"],
+                nav_usd=round(nav_usd, 2),
                 conviction_equity_ratio=plan["conviction_equity_ratio"],
-                sgov_allocation_usd=plan["sgov_allocation_usd"],
-                sgov_weight=plan["sgov_weight"],
-                active_equity_count=plan["active_equity_count"],
-                orders_count=len(plan["orders"]),
-                notes=run_notes,
+                sgov_allocation_usd=round(sgov_value_usd, 2),
+                sgov_weight=round(sgov_value_usd / nav_usd, 6),
+                active_equity_count=len(active_syms),
+                orders_count=len(buy_suggestions) + matured_sell_count,
+                notes=notes,
             )
             session.add(run)
             await session.flush()
-
-            for alloc in plan["target_allocations"]:
-                session.add(TargetAllocation(run_id=run.id, **alloc))
-
-            await self._persist_tranches(session, plan["updated_tranches"], plan["next_rebalance_count"])
-            await self._record_snapshot(session, nav_usd, plan, source="STRATEGY_RUN")
-
             session.add(
                 SyncLog(
                     source="STRATEGY_RUN",
                     status="OK",
-                    message=f"Run #{run.id} | Signal={run.signal_date} | Equities={run.active_equity_count}/20 | Suggestions={run.orders_count}",
+                    message=f"Run #{run.id} | ValidFor={valid_for_date.isoformat()} | {notes}",
                 )
             )
             await session.commit()
             await session.refresh(run)
             return run
-
-    async def _record_snapshot(self, session: AsyncSession, nav_usd: float, plan: dict, source: str) -> None:
-        baseline_raw = await get_setting(session, "launch_baseline_nav_usd")
-        if not baseline_raw and nav_usd > 0:
-            baseline = nav_usd
-            await set_setting(session, "launch_baseline_nav_usd", f"{baseline:.4f}")
-        else:
-            baseline = float(baseline_raw) if baseline_raw else nav_usd
-        cum_pnl = round(nav_usd - baseline, 2)
-        cum_ret = round((cum_pnl / baseline * 100.0), 4) if baseline > 0 else 0.0
-        sgov_u = float(plan["sgov_allocation_usd"])
-        eq_u = max(0.0, round(nav_usd - sgov_u, 2))
-        session.add(
-            CapitalSnapshot(
-                source=source,
-                nav_usd=round(nav_usd, 2),
-                nav_cad=round(nav_usd * 1.38, 2),
-                cash_usd=0.0,
-                sgov_value_usd=round(sgov_u, 2),
-                equity_value_usd=eq_u,
-                cumulative_pnl_usd=cum_pnl,
-                cumulative_return_pct=cum_ret,
-                open_positions_count=int(plan["active_equity_count"]),
-            )
-        )
 
 
 strategy_executor = StrategyExecutor()
