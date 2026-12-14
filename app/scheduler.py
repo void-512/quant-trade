@@ -1,7 +1,7 @@
 """APScheduler jobs for hourly Questrade/market sync, execution matching, and strategy runs."""
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -426,7 +426,7 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
         try:
             balances_resp = await questrade_client.get_balances(account_id)
             qt_positions = await questrade_client.get_positions(account_id)
-            exec_start_date = min(now_et.date(), current_trading_date)
+            exec_start_date = now_et.date() - timedelta(days=7)
             start_exec = datetime.combine(exec_start_date, time(0, 0), tzinfo=NY_TZ)
             qt_executions = await questrade_client.get_executions(
                 account_id, start_time=start_exec, end_time=now_et
