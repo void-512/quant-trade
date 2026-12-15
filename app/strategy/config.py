@@ -85,6 +85,16 @@ def load_strategy_config() -> dict:
     return _read_json(STRATEGY_CONFIG_PATH)
 
 
+def load_strategy_limits() -> dict[str, int]:
+    """Return active runtime tranche, per-set symbol, and holding-horizon limits."""
+    cfg = load_strategy_config()
+    return {
+        "k_tranches": int(cfg.get("k_tranches", 16)),
+        "n_max": int(cfg.get("n_max", 20)),
+        "h_star": int(cfg.get("h_star", 40)),
+    }
+
+
 def load_feature_config() -> dict:
     return _read_json(FEATURE_CONFIG_PATH)
 

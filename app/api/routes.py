@@ -34,6 +34,7 @@ from app.database import (
 from app.questrade_client import QuestradeAuthError, questrade_client
 from app.scheduler import compute_slot_utilization, sync_account_and_market, trading_scheduler
 from app.settings import get_settings
+from app.strategy.config import load_strategy_limits
 from app.trading_calendar import resolve_valid_trading_date, trading_days_between
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -207,6 +208,7 @@ async def get_positions(
     total_realized = round(sum(r.realized_pnl_usd for r in rows if r.status == "CLOSED"), 2)
 
     return {
+        "strategy": load_strategy_limits(),
         "summary": {
             "total_count": len(rows),
             "open_count": sum(1 for r in rows if r.status == "OPEN"),
@@ -411,6 +413,7 @@ async def get_lots(
         })
 
     return {
+        "strategy": load_strategy_limits(),
         "summary": {
             "total_count": len(lots_out),
             "open_count": open_count,
@@ -430,6 +433,7 @@ async def get_runs(
     runs = (await session.execute(select(StrategyRun).order_by(desc(StrategyRun.run_at)).limit(limit))).scalars().all()
     logs = (await session.execute(select(SyncLog).order_by(desc(SyncLog.created_at)).limit(limit))).scalars().all()
     return {
+        "strategy": load_strategy_limits(),
         "strategy_runs": [_serialize_run(r) for r in runs],
         "sync_logs": [
             {

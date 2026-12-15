@@ -25,7 +25,7 @@ from app.database import (
     utc_now,
 )
 from app.questrade_client import questrade_client
-from app.strategy.config import CASH_ETF, load_strategy_config
+from app.strategy.config import CASH_ETF, load_strategy_config, load_strategy_limits
 from app.trading_calendar import NY_TZ, add_trading_days, current_et_now, resolve_valid_trading_date
 
 
@@ -337,9 +337,9 @@ async def process_questrade_executions(
 
 
 async def compute_slot_utilization(session: AsyncSession) -> dict:
-    """Compute 16-slot utilization, deployable cash, and next set budget."""
-    cfg = load_strategy_config()
-    k_tranches = int(cfg.get("k_tranches", 16))
+    """Compute rolling-slot utilization, deployable cash, and next set budget."""
+    limits = load_strategy_limits()
+    k_tranches = limits["k_tranches"]
     current_trading_date = resolve_valid_trading_date()
 
     active_sets = int(
@@ -404,6 +404,8 @@ async def compute_slot_utilization(session: AsyncSession) -> dict:
         "current_trading_date": current_trading_date.isoformat(),
         "active_sets": active_sets,
         "k_tranches": k_tranches,
+        "n_max": limits["n_max"],
+        "h_star": limits["h_star"],
         "vacant_slots": vacant_slots,
         "pending_same_day_buy_usd": pending_same_day_buy_usd,
         "deployable_cash_usd": deployable_cash_usd,

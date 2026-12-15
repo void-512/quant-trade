@@ -4,7 +4,24 @@ const state = {
   capitalHistory: [],
   chart: null,
   pendingConfirm: null,
+  strategy: { k_tranches: null, n_max: null, h_star: null },
 };
+
+function applyStrategyParams(params) {
+  if (!params) return;
+  if (params.k_tranches != null) state.strategy.k_tranches = Number(params.k_tranches);
+  if (params.n_max != null) state.strategy.n_max = Number(params.n_max);
+  if (params.h_star != null) state.strategy.h_star = Number(params.h_star);
+  if (state.strategy.k_tranches != null) {
+    document.getElementById("trancheCapLabel").textContent = String(state.strategy.k_tranches);
+  }
+  if (state.strategy.h_star != null) {
+    const h = String(state.strategy.h_star);
+    document.getElementById("sellHorizonLabel").textContent = h;
+    document.getElementById("lotsHorizonHeading").textContent = h;
+    document.getElementById("lotsHorizonSub").textContent = h;
+  }
+}
 
 const fmtUsd = (v) =>
   Number(v || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -137,8 +154,10 @@ async function loadDashboard() {
   const run = d.latest_run;
 
   const slots = d.slots || {};
+  applyStrategyParams(slots);
   const trActive = Number(slots.active_sets || 0);
-  const trMax = Number(slots.k_tranches || 4);
+  const trMax = state.strategy.k_tranches;
+  const trMaxTxt = trMax != null ? String(trMax) : "-";
   const deployableCash = slots.deployable_cash_usd;
   const nextBudget = slots.next_set_budget_usd;
 
@@ -171,7 +190,7 @@ async function loadDashboard() {
     document.getElementById("kpiReservePct").textContent = "-";
   }
 
-  document.getElementById("kpiSlotsActive").textContent = `${trActive} / ${trMax}`;
+  document.getElementById("kpiSlotsActive").textContent = `${trActive} / ${trMaxTxt}`;
   document.getElementById("kpiNextBudget").textContent =
     nextBudget != null ? `Next Set Budget: ${fmtUsd(nextBudget)}` : "Next Set Budget: -";
 
@@ -208,9 +227,8 @@ async function loadDashboard() {
     document.getElementById("compCashText").textContent = "-";
   }
 
-  document.getElementById("trancheCapLabel").textContent = String(trMax);
-  document.getElementById("trancheText").textContent = `${trActive} / ${trMax} sets active`;
-  document.getElementById("trancheFill").style.width = `${Math.min(100, (trActive / trMax) * 100)}%`;
+  document.getElementById("trancheText").textContent = `${trActive} / ${trMaxTxt} sets active`;
+  document.getElementById("trancheFill").style.width = `${trMax ? Math.min(100, (trActive / trMax) * 100) : 0}%`;
   document.getElementById("slotDeployableCash").textContent =
     deployableCash != null ? fmtUsd(deployableCash) : "-";
   document.getElementById("slotNextBudget").textContent =
@@ -218,11 +236,12 @@ async function loadDashboard() {
 
   // Latest run summary
   const sumEl = document.getElementById("latestRunSummary");
+  const nMaxTxt = state.strategy.n_max != null ? String(state.strategy.n_max) : "-";
   if (run) {
     sumEl.innerHTML = `
       <div class="stat-item"><span>Run #${run.id}</span><strong>${run.status}</strong></div>
       <div class="stat-item"><span>Signal Date</span><strong>${run.signal_date || "-"}</strong></div>
-      <div class="stat-item"><span>Active Equities</span><strong>${run.active_equity_count} / 20</strong></div>
+      <div class="stat-item"><span>Active Equities</span><strong>${run.active_equity_count} / ${nMaxTxt}</strong></div>
       <div class="stat-item"><span>SGOV Target</span><strong>${fmtUsd(run.sgov_allocation_usd)} (${(run.sgov_weight * 100).toFixed(1)}%)</strong></div>
     `;
   } else {
@@ -243,14 +262,16 @@ function suggBadgeClass(status) {
 async function loadSuggestions() {
   const data = await api("/api/suggestions");
   const slots = data.slots || {};
+  applyStrategyParams(slots);
   const buyRows = data.buy || [];
   const sellRows = data.sell || [];
   const statusBadge = document.getElementById("suggStatusBadge");
 
   const cashTxt = slots.deployable_cash_usd != null ? fmtUsd(slots.deployable_cash_usd) : "-";
   const budgetTxt = slots.next_set_budget_usd != null ? fmtUsd(slots.next_set_budget_usd) : "-";
+  const kTranchesTxt = state.strategy.k_tranches != null ? String(state.strategy.k_tranches) : "-";
   document.getElementById("suggMeta").textContent =
-    `Valid For: ${data.valid_for_date || "-"} | Active Slots: ${slots.active_sets || 0} / ${slots.k_tranches || 4} | Deployable Cash: ${cashTxt} | Next Set Budget: ${budgetTxt}`;
+    `Valid For: ${data.valid_for_date || "-"} | Active Slots: ${slots.active_sets || 0} / ${kTranchesTxt} | Deployable Cash: ${cashTxt} | Next Set Budget: ${budgetTxt}`;
 
   statusBadge.textContent = `${buyRows.length} BUY · ${sellRows.length} SELL`;
   statusBadge.className = buyRows.length || sellRows.length ? "badge badge-ok" : "badge badge-hold";
@@ -276,7 +297,8 @@ async function loadSuggestions() {
 
   const sellBody = document.getElementById("sellSuggestionsBody");
   if (!sellRows.length) {
-    sellBody.innerHTML = `<tr><td colspan="9" class="muted">No matured 40-trading-day lots due for exit.</td></tr>`;
+    const hTxt = state.strategy.h_star != null ? String(state.strategy.h_star) : "-";
+    sellBody.innerHTML = `<tr><td colspan="9" class="muted">No matured ${hTxt}-trading-day lots due for exit.</td></tr>`;
   } else {
     sellBody.innerHTML = sellRows
       .map(
@@ -299,6 +321,7 @@ async function loadSuggestions() {
 
 async function loadPositions() {
   const data = await api(`/api/lots?status=${state.posFilter}`);
+  applyStrategyParams(data.strategy);
   const s = data.summary || {};
   const hasOpen = Number(s.open_count || 0) > 0;
   document.getElementById("lifecyclePills").innerHTML = `
@@ -349,6 +372,8 @@ async function loadPositions() {
 
 async function loadSettingsAndLogs() {
   const [cfg, runsData] = await Promise.all([api("/api/settings"), api("/api/runs?limit=25")]);
+  applyStrategyParams(runsData.strategy);
+  const nMaxTxt = state.strategy.n_max != null ? String(state.strategy.n_max) : "-";
 
   document.querySelectorAll('input[name="days"]').forEach((cb) => {
     cb.checked = (cfg.schedule_days || []).includes(cb.value);
@@ -368,7 +393,7 @@ async function loadSettingsAndLogs() {
         <td>${fmtDate(r.run_at)}</td>
         <td>${r.signal_date}</td>
         <td><span class="badge badge-ok">${r.status}</span></td>
-        <td>${r.active_equity_count}/20</td>
+        <td>${r.active_equity_count}/${nMaxTxt}</td>
         <td>${r.orders_count}</td>
       </tr>`
     )
