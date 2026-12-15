@@ -34,9 +34,21 @@ def _parse_iso_dt(raw: str | None) -> datetime:
         return utc_now()
     try:
         dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return _ensure_utc(dt)
     except ValueError:
         return utc_now()
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    """Normalize a naive (SQLite-loaded) or timezone-aware datetime to UTC."""
+    return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _holding_days(now: datetime, buy_in_at: datetime | None) -> int:
+    """Compute non-negative holding days without failing on naive SQLite datetimes."""
+    if buy_in_at is None:
+        return 0
+    return max(0, (_ensure_utc(now) - _ensure_utc(buy_in_at)).days)
 
 
 async def expire_stale_buy_suggestions(
@@ -593,7 +605,7 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
                 pos.market_value_usd = round(mkt_val, 2)
                 pos.unrealized_pnl_usd = round(open_pnl, 2)
                 pos.unrealized_pnl_pct = round(pnl_pct, 2)
-                pos.holding_days = max(0, (now - pos.buy_in_at).days)
+                pos.holding_days = _holding_days(now, pos.buy_in_at)
                 pos.active_tranche_weight = round(tr_wt, 6)
                 pos.updated_at = now
 
@@ -613,7 +625,7 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
                     pos.market_value_usd = 0.0
                     pos.unrealized_pnl_usd = 0.0
                     pos.unrealized_pnl_pct = 0.0
-                    pos.holding_days = max(0, (now - pos.buy_in_at).days)
+                    pos.holding_days = _holding_days(now, pos.buy_in_at)
                     pos.active_tranche_weight = 0.0
                     pos.updated_at = now
 
@@ -649,6 +661,7 @@ async def sync_account_and_market(source: str = "HOURLY_SYNC") -> dict:
             await session.commit()
             return {"status": "OK", "message": msg, "nav_usd": nav_usd}
         except Exception as exc:
+            await session.rollback()
             err_msg = f"{type(exc).__name__}: {exc}"
             session.add(SyncLog(source=source, status="ERROR", message=err_msg))
             await set_setting(session, "last_sync_at", utc_now().isoformat())
