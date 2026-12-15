@@ -138,7 +138,7 @@ async function loadDashboard() {
 
   const slots = d.slots || {};
   const trActive = Number(slots.active_sets || 0);
-  const trMax = Number(slots.k_tranches || 16);
+  const trMax = Number(slots.k_tranches || 4);
   const deployableCash = slots.deployable_cash_usd;
   const nextBudget = slots.next_set_budget_usd;
 
@@ -208,6 +208,7 @@ async function loadDashboard() {
     document.getElementById("compCashText").textContent = "-";
   }
 
+  document.getElementById("trancheCapLabel").textContent = String(trMax);
   document.getElementById("trancheText").textContent = `${trActive} / ${trMax} sets active`;
   document.getElementById("trancheFill").style.width = `${Math.min(100, (trActive / trMax) * 100)}%`;
   document.getElementById("slotDeployableCash").textContent =
@@ -249,7 +250,7 @@ async function loadSuggestions() {
   const cashTxt = slots.deployable_cash_usd != null ? fmtUsd(slots.deployable_cash_usd) : "-";
   const budgetTxt = slots.next_set_budget_usd != null ? fmtUsd(slots.next_set_budget_usd) : "-";
   document.getElementById("suggMeta").textContent =
-    `Valid For: ${data.valid_for_date || "-"} | Active Slots: ${slots.active_sets || 0} / ${slots.k_tranches || 16} | Deployable Cash: ${cashTxt} | Next Set Budget: ${budgetTxt}`;
+    `Valid For: ${data.valid_for_date || "-"} | Active Slots: ${slots.active_sets || 0} / ${slots.k_tranches || 4} | Deployable Cash: ${cashTxt} | Next Set Budget: ${budgetTxt}`;
 
   statusBadge.textContent = `${buyRows.length} BUY · ${sellRows.length} SELL`;
   statusBadge.className = buyRows.length || sellRows.length ? "badge badge-ok" : "badge badge-hold";
