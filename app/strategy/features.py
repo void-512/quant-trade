@@ -591,6 +591,7 @@ def prepare_inference_panel(
         if live_quotes:
             max_dt = df_enr["date"].max()
             mask_latest = df_enr["date"] == max_dt
+            df_enr["close_raw"] = df_enr["close_raw"].astype(np.float64)
             mapped = df_enr.loc[mask_latest, "symbol"].map(live_quotes)
             df_enr.loc[mask_latest, "close_raw"] = mapped.fillna(df_enr.loc[mask_latest, "close_raw"])
 

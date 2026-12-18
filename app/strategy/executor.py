@@ -90,7 +90,12 @@ class StrategyExecutor:
             raise RuntimeError("A strategy run is already in progress.")
 
         async with self._run_lock:
-            await sync_account_and_market(source="STRATEGY_SYNC")
+            sync_result = await sync_account_and_market(source="STRATEGY_SYNC")
+            if sync_result.get("status") == "ERROR":
+                raise RuntimeError(
+                    "Pre-strategy Questrade sync failed; aborting strategy run to avoid stale data: "
+                    f"{sync_result.get('message', 'unknown error')}"
+                )
             session.expire_all()
 
             now_et = current_et_now()

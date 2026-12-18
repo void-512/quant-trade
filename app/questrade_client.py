@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import random
+import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -12,6 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import SymbolCache, async_session_factory, get_setting, set_setting
 
 OAUTH_TOKEN_URL = "https://login.questrade.com/oauth2/token"
+RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
+MAX_GET_RETRIES = 3
+MAX_RETRY_DELAY_SECONDS = 30.0
 
 
 class QuestradeAuthError(RuntimeError):
@@ -92,20 +98,65 @@ class QuestradeClient:
             api_server = str(data["api_server"]).strip()
         return access_token, api_server
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        access_token, api_server = await self._get_valid_auth()
-        url = f"{api_server.rstrip('/')}{path}"
-        headers = {"Authorization": f"Bearer {access_token}"}
+    @staticmethod
+    def _compute_retry_delay(resp: httpx.Response, attempt: int) -> float:
+        """Compute bounded retry delay from Retry-After / X-RateLimit-Reset headers or jittered backoff."""
+        delay: float | None = None
 
-        resp = await self._client.request(method, url, headers=headers, **kwargs)
-        if resp.status_code == 401:
-            data = await self.refresh_access_token()
-            access_token = str(data["access_token"]).strip()
-            api_server = str(data["api_server"]).strip()
+        retry_after = (resp.headers.get("Retry-After") or "").strip()
+        if retry_after:
+            try:
+                delay = max(0.0, float(retry_after))
+            except ValueError:
+                try:
+                    dt = parsedate_to_datetime(retry_after)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    delay = (dt - datetime.now(timezone.utc)).total_seconds()
+                except (TypeError, ValueError):
+                    delay = None
+
+        if delay is None or delay <= 0.0:
+            reset_raw = (resp.headers.get("X-RateLimit-Reset") or "").strip()
+            if reset_raw:
+                try:
+                    candidate = float(reset_raw) - time.time() + 0.25
+                    if candidate > 0.0:
+                        delay = candidate
+                except ValueError:
+                    pass
+
+        if delay is None or delay <= 0.0:
+            delay = (1.5 * (2**attempt)) + random.uniform(0.2, 0.8)
+
+        return max(0.25, min(delay, MAX_RETRY_DELAY_SECONDS))
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        is_get = method.upper() == "GET"
+        refreshed = False
+        resp: httpx.Response | None = None
+
+        for attempt in range(MAX_GET_RETRIES + 1):
+            access_token, api_server = await self._get_valid_auth()
             url = f"{api_server.rstrip('/')}{path}"
             headers = {"Authorization": f"Bearer {access_token}"}
-            resp = await self._client.request(method, url, headers=headers, **kwargs)
 
+            resp = await self._client.request(method, url, headers=headers, **kwargs)
+            if resp.status_code == 401 and not refreshed:
+                refreshed = True
+                data = await self.refresh_access_token()
+                access_token = str(data["access_token"]).strip()
+                api_server = str(data["api_server"]).strip()
+                url = f"{api_server.rstrip('/')}{path}"
+                headers = {"Authorization": f"Bearer {access_token}"}
+                resp = await self._client.request(method, url, headers=headers, **kwargs)
+
+            if is_get and resp.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_GET_RETRIES:
+                await asyncio.sleep(self._compute_retry_delay(resp, attempt))
+                continue
+            break
+
+        assert resp is not None
         if resp.status_code >= 400:
             self._last_error = f"Questrade {method} {path} -> {resp.status_code}: {resp.text[:200]}"
             raise QuestradeAPIError(self._last_error)

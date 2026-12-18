@@ -704,8 +704,9 @@ class TradingScheduler:
     def _configure_sync_job(self, tz: str) -> None:
         trigger = CronTrigger(
             minute=0,
-            second=0,
+            second=20,
             timezone=ZoneInfo(tz),
+            jitter=20,
         )
         self._scheduler.add_job(
             sync_account_and_market,
