@@ -280,6 +280,21 @@
             <button type="submit" class="btn btn-primary">Save &amp; Connect Questrade</button>
           </div>
         </form>
+
+        <form id="notificationForm" class="card form-card">
+          <h3>Email Notifications</h3>
+          <div class="form-group">
+            <label for="notifyEmail">Send notification email</label>
+            <input id="notifyEmail" type="email" placeholder="e.g. you@example.com" />
+          </div>
+          <div class="form-group">
+            <label class="check-label"><input id="notifyEmailEnabled" type="checkbox" /> Enable notification email after strategy execution</label>
+          </div>
+          <div id="notifyMeta" class="muted small-text">Resend API: Checking...</div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Notifications</button>
+          </div>
+        </form>
       </div>
 
       <div class="logs-grid">

@@ -21,6 +21,7 @@ from app.database import (
     get_setting,
     utc_now,
 )
+from app.notifier import send_strategy_notification
 from app.scheduler import (
     expire_stale_buy_suggestions,
     refresh_matured_sell_suggestions,
@@ -177,6 +178,7 @@ class StrategyExecutor:
                 session.add(SyncLog(source="STRATEGY_RUN", status="OK", message=f"Run #{run.id} | {notes}"))
                 await session.commit()
                 await session.refresh(run)
+                await send_strategy_notification(session, run, valid_for_date)
                 return run
 
             vacant_slots = k_tranches - active_sets
@@ -267,6 +269,7 @@ class StrategyExecutor:
             )
             await session.commit()
             await session.refresh(run)
+            await send_strategy_notification(session, run, valid_for_date)
             return run
 
 

@@ -384,6 +384,11 @@ async function loadSettingsAndLogs() {
   document.getElementById("qtAccountId").value = cfg.questrade_account_id || "";
   document.getElementById("qtCredMeta").textContent =
     `API Server: ${cfg.questrade?.api_server || "-"} | Token Expires: ${cfg.questrade?.token_expires_at ? fmtDate(cfg.questrade.token_expires_at) : "-"}${cfg.questrade?.last_error ? ` | Error: ${cfg.questrade.last_error}` : ""}`;
+  document.getElementById("notifyEmail").value = cfg.notification_email || "";
+  document.getElementById("notifyEmailEnabled").checked = Boolean(cfg.notification_email_enabled);
+  document.getElementById("notifyMeta").textContent = cfg.resend_configured
+    ? "Resend API key configured in .env"
+    : "RESEND_API_KEY not configured in .env";
 
   document.getElementById("runsBody").innerHTML = (runsData.strategy_runs || [])
     .map(
@@ -577,6 +582,24 @@ document.addEventListener("DOMContentLoaded", () => {
       } else {
         showToast("Questrade account ID saved", "ok");
       }
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  // Email notifications form
+  document.getElementById("notificationForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          notification_email: document.getElementById("notifyEmail").value,
+          notification_email_enabled: document.getElementById("notifyEmailEnabled").checked,
+        }),
+      });
+      showToast("Notification email settings saved", "ok");
       await refreshAll();
     } catch (err) {
       showToast(err.message, "err");

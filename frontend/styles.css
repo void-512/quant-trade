@@ -475,6 +475,7 @@ tbody tr:hover {
 }
 
 input[type="text"],
+input[type="email"],
 input[type="password"],
 input[type="time"],
 input[type="number"] {
@@ -492,12 +493,14 @@ input[type="number"] {
   gap: 12px;
 }
 
-.day-checks label {
+.day-checks label,
+.form-group .check-label {
   display: flex;
   align-items: center;
   gap: 6px;
   color: var(--text);
   font-size: 0.86rem;
+  font-weight: 400;
   cursor: pointer;
 }
 

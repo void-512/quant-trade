@@ -1,6 +1,7 @@
 """FastAPI REST endpoints for the quantitative trading dashboard."""
 from __future__ import annotations
 
+import re
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -41,6 +42,7 @@ auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 router = APIRouter(prefix="/api", tags=["trading"], dependencies=[Depends(require_auth)])
 
 VALID_DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class LoginRequest(BaseModel):
@@ -91,6 +93,8 @@ class SettingsUpdateRequest(BaseModel):
     min_adj_usd: float | None = Field(default=None, ge=0.0)
     questrade_account_id: str | None = None
     questrade_refresh_token: str | None = None
+    notification_email: str | None = None
+    notification_email_enabled: bool | None = None
 
 
 def _serialize_run(run: StrategyRun) -> dict:
@@ -479,6 +483,11 @@ async def get_settings_endpoint(session: AsyncSession = Depends(get_db)) -> dict
         "schedule_timezone": all_cfg.get("schedule_timezone", "America/New_York"),
         "min_adj_usd": float(all_cfg.get("min_adj_usd", "2.50")),
         "questrade_account_id": all_cfg.get("questrade_account_id", ""),
+        "notification_email": all_cfg.get("notification_email", ""),
+        "notification_email_enabled": (
+            all_cfg.get("notification_email_enabled", "false").strip().lower() == "true"
+        ),
+        "resend_configured": bool(get_settings().effective_resend_api_key),
         "questrade": qt_status,
         "scheduler": sched_status,
     }
@@ -516,6 +525,36 @@ async def update_settings_endpoint(
 
     if req.questrade_account_id is not None:
         await set_setting(session, "questrade_account_id", req.questrade_account_id.strip())
+
+    if req.notification_email is not None or req.notification_email_enabled is not None:
+        effective_email = (
+            req.notification_email.strip()
+            if req.notification_email is not None
+            else (await get_setting(session, "notification_email", "") or "").strip()
+        )
+        effective_enabled = (
+            req.notification_email_enabled
+            if req.notification_email_enabled is not None
+            else (await get_setting(session, "notification_email_enabled", "false") or "false")
+            .strip()
+            .lower()
+            == "true"
+        )
+        if effective_email and not _EMAIL_RE.match(effective_email):
+            raise HTTPException(status_code=422, detail="Invalid notification email address.")
+        if effective_enabled and not effective_email:
+            raise HTTPException(
+                status_code=422,
+                detail="Enter a notification email address before enabling email notifications.",
+            )
+        if req.notification_email is not None:
+            await set_setting(session, "notification_email", effective_email)
+        if req.notification_email_enabled is not None:
+            await set_setting(
+                session,
+                "notification_email_enabled",
+                "true" if req.notification_email_enabled else "false",
+            )
 
     token_verified = None
     if req.questrade_refresh_token is not None and req.questrade_refresh_token.strip():

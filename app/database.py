@@ -308,6 +308,8 @@ async def init_db() -> None:
             "schedule_time": "18:35",
             "schedule_timezone": "America/New_York",
             "min_adj_usd": "2.50",
+            "notification_email": "",
+            "notification_email_enabled": "false",
             "startup_date": datetime.now(ZoneInfo("America/New_York")).date().isoformat(),
             "auth_session_secret": secrets.token_hex(32),
         }

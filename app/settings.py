@@ -19,6 +19,8 @@ class AppSettings(BaseSettings):
     )
 
     login_pwd: str | None = None
+    resend_api_key: str | None = None
+    resend_from_email: str = "Quant Trade <onboarding@resend.dev>"
     host: str = "0.0.0.0"
     port: int = 8000
     database_path: Path = Field(default_factory=lambda: PROJECT_ROOT / "data.db")
@@ -35,6 +37,16 @@ class AppSettings(BaseSettings):
     def effective_login_pwd(self) -> str | None:
         pwd = (self.login_pwd or "").strip()
         return pwd or None
+
+    @property
+    def effective_resend_api_key(self) -> str | None:
+        key = (self.resend_api_key or "").strip()
+        return key or None
+
+    @property
+    def effective_resend_from_email(self) -> str:
+        sender = (self.resend_from_email or "").strip()
+        return sender or "Quant Trade <onboarding@resend.dev>"
 
 
 @lru_cache(maxsize=1)
