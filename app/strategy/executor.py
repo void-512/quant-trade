@@ -203,7 +203,7 @@ class StrategyExecutor:
                     "open_lot_shares": open_lot_shares,
                     "live_prices": live_prices,
                     "min_order_usd": min_adj,
-                    "exec_date": now_et.date().isoformat(),
+                    "exec_date": valid_for_date.isoformat(),
                 }
             )
 

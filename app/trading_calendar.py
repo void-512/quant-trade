@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 NY_TZ = ZoneInfo("America/New_York")
 MARKET_CLOSE_TIME = time(16, 0)
+WEEKDAY_MAP = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 _MIN_PRECOMPUTED_YEAR = 2015
 _MAX_PRECOMPUTED_YEAR = 2035
@@ -157,6 +158,61 @@ def add_trading_days(start_date: date, n: int = 40) -> date:
         if _is_nyse_session(cur):
             remaining -= 1
     return cur
+
+
+def is_trading_day(d: date) -> bool:
+    """Return True if d is an XNYS trading session."""
+    return _is_nyse_session(d)
+
+
+def parse_schedule_weekdays(days: str) -> frozenset[int]:
+    """Parse a comma-separated weekday list (mon..sun) into Python weekday ints."""
+    return frozenset(
+        WEEKDAY_MAP[part]
+        for raw in days.split(",")
+        if (part := raw.strip().lower()) in WEEKDAY_MAP
+    )
+
+
+def should_run_strategy_on_date(
+    today: date,
+    scheduled_weekdays: set[int] | frozenset[int],
+) -> tuple[bool, str]:
+    """Run on scheduled NYSE sessions, rolling missed weekday holidays to the next session."""
+    if not _is_nyse_session(today):
+        return False, f"NYSE closed on {today.isoformat()}"
+    if today.weekday() in scheduled_weekdays:
+        return True, "scheduled"
+
+    cur = today - timedelta(days=1)
+    while not _is_nyse_session(cur):
+        if cur.weekday() < 5 and cur.weekday() in scheduled_weekdays:
+            return True, f"makeup for holiday {cur.isoformat()}"
+        cur -= timedelta(days=1)
+    return False, "not scheduled"
+
+
+def next_strategy_run_at(
+    now: datetime,
+    scheduled_weekdays: set[int] | frozenset[int],
+    hour: int,
+    minute: int,
+    tz: str | ZoneInfo,
+) -> datetime | None:
+    """Return the next effective strategy run timestamp after now."""
+    if not scheduled_weekdays:
+        return None
+    zone = ZoneInfo(tz) if isinstance(tz, str) else tz
+    local_now = now.astimezone(zone)
+    for offset in range(32):
+        d = local_now.date() + timedelta(days=offset)
+        candidate = datetime.combine(d, time(hour, minute), tzinfo=zone)
+        if candidate <= local_now:
+            continue
+        should_run, _ = should_run_strategy_on_date(d, scheduled_weekdays)
+        if should_run:
+            return candidate
+    return None
 
 
 def trading_days_between(start_date: date, end_date: date) -> int:

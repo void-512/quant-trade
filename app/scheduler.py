@@ -26,7 +26,15 @@ from app.database import (
 )
 from app.questrade_client import questrade_client
 from app.strategy.config import CASH_ETF, load_strategy_config, load_strategy_limits
-from app.trading_calendar import NY_TZ, add_trading_days, current_et_now, resolve_valid_trading_date
+from app.trading_calendar import (
+    NY_TZ,
+    add_trading_days,
+    current_et_now,
+    next_strategy_run_at,
+    parse_schedule_weekdays,
+    resolve_valid_trading_date,
+    should_run_strategy_on_date,
+)
 
 
 def _parse_iso_dt(raw: str | None) -> datetime:
@@ -676,6 +684,21 @@ async def run_scheduled_strategy() -> None:
 
     async with async_session_factory() as session:
         try:
+            days = await get_setting(session, "schedule_days", "mon,thu") or "mon,thu"
+            tz_name = await get_setting(session, "schedule_timezone", "America/New_York") or "America/New_York"
+            today = datetime.now(ZoneInfo(tz_name)).date()
+            should_run, reason = should_run_strategy_on_date(today, parse_schedule_weekdays(days))
+            if not should_run:
+                if reason.startswith("NYSE closed"):
+                    session.add(
+                        SyncLog(
+                            source="STRATEGY_SCHEDULE",
+                            status="SKIPPED",
+                            message=f"Skipped scheduled run: {reason}.",
+                        )
+                    )
+                    await session.commit()
+                return
             await strategy_executor.run_strategy(session)
         except Exception as exc:
             await session.rollback()
@@ -693,6 +716,9 @@ class TradingScheduler:
     def __init__(self) -> None:
         self._scheduler = AsyncIOScheduler()
         self._started = False
+        self._days = "mon,thu"
+        self._time_hhmm = "18:35"
+        self._tz = "America/New_York"
 
     def start(self, days: str = "mon,thu", time_hhmm: str = "18:35", tz: str = "America/New_York") -> None:
         if not self._started:
@@ -717,9 +743,13 @@ class TradingScheduler:
         )
 
     def _configure_strategy_job(self, days: str, time_hhmm: str, tz: str) -> None:
+        self._days = days
+        self._time_hhmm = time_hhmm
+        self._tz = tz
         hour_s, min_s = time_hhmm.split(":")
+        # Check every weekday so holiday runs roll forward to the next NYSE session.
         trigger = CronTrigger(
-            day_of_week=days,
+            day_of_week="mon-fri",
             hour=int(hour_s),
             minute=int(min_s),
             timezone=ZoneInfo(tz),
@@ -742,11 +772,21 @@ class TradingScheduler:
             self._started = False
 
     def get_status(self) -> dict:
-        strat_job = self._scheduler.get_job("strategy_run") if self._started else None
         sync_job = self._scheduler.get_job("hourly_sync") if self._started else None
+        next_run = None
+        if self._started:
+            hour_s, min_s = self._time_hhmm.split(":")
+            next_dt = next_strategy_run_at(
+                datetime.now(timezone.utc),
+                parse_schedule_weekdays(self._days),
+                int(hour_s),
+                int(min_s),
+                self._tz,
+            )
+            next_run = next_dt.isoformat() if next_dt else None
         return {
             "running": self._started,
-            "strategy_next_run": strat_job.next_run_time.isoformat() if (strat_job and strat_job.next_run_time) else None,
+            "strategy_next_run": next_run,
             "sync_next_run": sync_job.next_run_time.isoformat() if (sync_job and sync_job.next_run_time) else None,
         }
 
