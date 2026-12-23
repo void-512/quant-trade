@@ -1,9 +1,9 @@
 FROM python:3.15-slim AS mimalloc-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates \
-    && curl -fsSL https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.2.tar.gz \
+    && curl -fsSL https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.3.tar.gz \
        | tar -xz -C /tmp \
-    && cmake -S /tmp/mimalloc-3.7.2 -B /tmp/mimalloc-build \
+    && cmake -S /tmp/mimalloc-3.7.3 -B /tmp/mimalloc-build \
        -DCMAKE_BUILD_TYPE=Release \
        -DCMAKE_INSTALL_PREFIX=/out \
        -DCMAKE_INSTALL_LIBDIR=lib \
@@ -51,7 +51,7 @@ RUN /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
     && find /opt/venv/lib/python3.15/site-packages -type f -name '*.so*' -exec strip --strip-unneeded {} + 2>/dev/null || true
 
 
-FROM cloudflare/cloudflared:2026.12.0 AS cloudflared
+FROM cloudflare/cloudflared:2026.12.2 AS cloudflared
 
 
 FROM python:3.15-slim
