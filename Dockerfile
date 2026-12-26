@@ -51,9 +51,6 @@ RUN /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
     && find /opt/venv/lib/python3.15/site-packages -type f -name '*.so*' -exec strip --strip-unneeded {} + 2>/dev/null || true
 
 
-FROM cloudflare/cloudflared:2026.12.2 AS cloudflared
-
-
 FROM python:3.15-slim
 
 WORKDIR /app
@@ -72,22 +69,21 @@ RUN apt-get update \
 COPY --from=mimalloc-builder /out/lib/libmimalloc.so* /usr/local/lib/
 RUN ldconfig
 
-COPY --from=cloudflared /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 COPY --from=py-builder /opt/venv /opt/venv
 
 COPY app ./app
 COPY frontend ./frontend
 COPY data ./data
 COPY models ./models
-COPY entrypoint.sh ./entrypoint.sh
 
-RUN chmod +x /app/entrypoint.sh && chmod -R a+rX /app/data /app/models
+RUN chmod -R a+rX /app/data /app/models
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONMALLOC=mimalloc \
-    LD_PRELOAD=libmimalloc.so \
-    NO_AUTOUPDATE=true
+    LD_PRELOAD=libmimalloc.so
 
-ENTRYPOINT ["/app/entrypoint.sh"]
+EXPOSE 8000
+
+CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host \"${HOST:-0.0.0.0}\" --port \"${PORT:-8000}\" --proxy-headers --forwarded-allow-ips='*'"]
